@@ -447,7 +447,7 @@ class Organizer:
     @staticmethod
     def name_usable(src, dst_dir, name):
         """A new name is used only when it is free in the target folder (any case) and the path stays short enough
-        for Windows without long-path support (the ' (1)' suffix move() may add included)."""
+        for Windows without long-path support."""
         if not name or os.path.normcase(name) == os.path.normcase(os.path.basename(src)):
             return False
         full = os.path.join(dst_dir, name)
@@ -499,12 +499,12 @@ class Organizer:
 
     def _wanted_names(self, p, info, known):
         """New names for one track, best first. New tracks: 'Artist - Title (Mix)' (option), then the same name
-        without the download site and track number (when names are cleaned), used if the first is taken. Known
-        tracks: only the site and number come out, and only with site_names."""
+        without the download site, track number or tempo suffix when names are cleaned. Known tracks can only
+        use this cleanup, and only with site_names."""
         if known:
-            return [clean_file_name(p, info["artist"])] if self.opts.site_names else []
+            return [clean_file_name(p, info["artist"], info["bpm"])] if self.opts.site_names else []
         return [n for n in (pack_file_name(p, info) if self.opts.rename_packs else None,
-                            clean_file_name(p, info["artist"]) if self.opts.clean_sites else None) if n]
+                            clean_file_name(p, info["artist"], info["bpm"]) if self.opts.clean_sites else None) if n]
 
     def rename_plan(self, files, infos):
         """(names for _entrada tracks, names for never-seen tracks elsewhere, site-free names for tracks you already
@@ -621,8 +621,10 @@ class Organizer:
         legacy = set(self._legacy_sizes) | (set(sizes) if self.known is not None and not self._has_fps else set())
         paths, sizes = set(paths), set(sizes)
         fps, cache = set(self._fps), {}
-        ids = (self._start + self._settled + self._identities(end=True) + self._protected_identities()
-               + self._unticked_identities())
+        pending = {self._rel(path) for path in self._pending}
+        pending.update(self._rel(self._origin(path)) for path in self._pending)
+        settled = [item for item in self._start + self._settled if item[0] not in pending]
+        ids = settled + self._identities(end=True) + self._protected_identities() + self._unticked_identities()
         for i, (rel, size) in enumerate(ids, 1):
             paths.add(rel)
             sizes.add(size)
@@ -673,8 +675,7 @@ class Organizer:
             yield dp, dirs, files
 
     def move(self, src, dst_dir, name=None, *, reason=""):
-        """Never overwrites and never deletes a file it did not create itself. `name`: new file name, used only
-        when free (taken: the file keeps its own name, so nothing gets a ' (1)' just for the rename)."""
+        """Use a proposed name when free. Leave a track in place when its destination is occupied."""
         if self.left_alone(dst_dir):  # never into a protected folder: the track stays where it is
             self.errors.append(t("err.protected_target", path=src))
             return None
@@ -682,16 +683,23 @@ class Organizer:
             os.makedirs(dst_dir, exist_ok=True)
             if not self.name_usable(src, dst_dir, name):
                 name = None
-            base, ext = os.path.splitext(os.path.join(dst_dir, name or os.path.basename(src)))
-            dst, i = base + ext, 1
-            while os.path.exists(dst):
-                dst, i = f"{base} ({i}){ext}", i + 1
+            dst = os.path.join(dst_dir, name or os.path.basename(src))
+            if os.path.normcase(src) == os.path.normcase(dst):
+                return None
+            if os.path.lexists(dst):
+                self._pending.add(os.path.normcase(src))
+                self.errors.append(t("err.name_conflict", path=src, target=dst))
+                return None
             self._write_log("mover", src, dst, reason or ("rename" if os.path.dirname(src) == dst_dir else "genre"))
             _move_file(src, dst)
         except OSError as e:
             if "dst" in locals():
                 self._write_log("falhou", src, dst)
-            self.errors.append(f"{src}: {e}")
+            if isinstance(e, FileExistsError) and "dst" in locals():
+                self._pending.add(os.path.normcase(src))
+                self.errors.append(t("err.name_conflict", path=src, target=dst))
+            else:
+                self.errors.append(f"{src}: {e}")
             return None
         self._track_moves(src, dst)  # only after it really moved
         return dst
@@ -930,7 +938,8 @@ class Organizer:
         inbox_names, outside, sites = self.rename_plan(files, infos)
         self._pending -= {os.path.normcase(p) for p in files if p not in outside}  # nothing to ask about them
         # without 'Artist - Title' names only the site comes out: the question must say so
-        kind = "new_sites" if all(n == clean_file_name(p, infos[p]["artist"]) for p, n in outside.items()) else "new"
+        kind = "new_sites" if all(n == clean_file_name(p, infos[p]["artist"], infos[p]["bpm"])
+                                  for p, n in outside.items()) else "new"
         if outside and not (self.ask_rename and self.ask_rename(sorted(outside.items()), kind)):
             for p in outside:  # "No": known from now on, never asked again
                 self._settle(p)
@@ -1554,6 +1563,7 @@ class Organizer:
         infos = self._read_all(files, "preview")  # all of them: duplicates are looked for in the whole library
         inbox_names, outside, sites = self.rename_plan(
             [p for p in files if self._step_scope(p, self.opts.organize_all) or self.opts.site_names], infos)
+        move_targets = set()
         for p, info in infos.items():
             dst = p
             if self._step_scope(p, self.opts.organize_all):
@@ -1562,18 +1572,23 @@ class Organizer:
                     continue
                 g = self.plan_genre(p, info)
                 name = inbox_names.get(p)
-                if not self.in_place(p, g) and self.left_alone(self.target_dir(g)):
+                needs_move = not self.in_place(p, g)
+                if needs_move and self.left_alone(self.target_dir(g)):
                     rep["protected_target"] += 1  # Organize leaves it where it is
-                elif not self.in_place(p, g):
-                    rep[f"to_move|{self.label(g)}"] += 1
-                    if name:
-                        rep["rename_pending"] += 1
-                    dst = os.path.join(self.target_dir(g), name or os.path.basename(p))
-                    self.plan.append(("move", p, dst))
-                elif name:
-                    rep["rename_pending"] += 1
-                    dst = os.path.join(os.path.dirname(p), name)
-                    self.plan.append(("move", p, dst))
+                elif needs_move or name:
+                    target_dir = self.target_dir(g) if needs_move else os.path.dirname(p)
+                    target = os.path.join(target_dir, name or os.path.basename(p))
+                    target_key = os.path.normcase(target)
+                    if target_key in move_targets or os.path.lexists(target):
+                        rep["name_conflicts"] += 1
+                    else:
+                        if needs_move:
+                            rep[f"to_move|{self.label(g)}"] += 1
+                        if name:
+                            rep["rename_pending"] += 1
+                        move_targets.add(target_key)
+                        dst = target
+                        self.plan.append(("move", p, dst))
             elif p in sites:
                 dst = os.path.join(os.path.dirname(p), sites[p])
             # the tag step runs after the move, on the new place (decided from the path and the tag text only)

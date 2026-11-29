@@ -19,11 +19,12 @@ os.environ["APPDATA"] = os.path.join(TMP, "appdata")  # keep caches/logs out of 
 os.environ["LOCALAPPDATA"] = os.path.join(TMP, "localappdata")  # %TEMP% lives under it; libraries there are refused
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mutagen.id3 import TALB, TCON, TIT2, TPE1  # noqa: E402
+from mutagen.id3 import TALB, TBPM, TCON, TIT2, TPE1  # noqa: E402
 from mutagen.wave import WAVE  # noqa: E402
 
 import organizador.pipeline as pl  # noqa: E402
-from organizador.tags import canonical_genre_tag, genre_of, normalize_genre, raw_genre, strip_sites, title_key  # noqa: E402
+from organizador.tags import (canonical_genre_tag, genre_from_folder, genre_of, normalize_genre, raw_genre,  # noqa: E402
+                             strip_bpm_suffix, strip_sites, title_key)
 
 trashed = []
 pl.send2trash = lambda p: (trashed.append(p), shutil.rmtree(p) if os.path.isdir(p) else os.remove(p))
@@ -56,6 +57,22 @@ def test_rules():
     assert normalize_genre("Trance (Main Floor) / Uplifting Trance") == "Trance"
     assert normalize_genre("Trance (Raw / Deep / Hypnotic) / Deep Trance") == "Trance"
     assert normalize_genre("Custom Genre - Custom Style") == "Custom Genre - Custom Style"
+    assert normalize_genre("Custom/Style") == "Custom-Style"
+    assert normalize_genre("Techno (Hypnotic / Ambient)") == "Techno (Hypnotic - Ambient)"
+    assert normalize_genre("Organic House - Downtempo") == "House"
+    assert genre_from_folder("track.wav", "Best New Trance (Main Floor)") == "Trance"
+    assert genre_from_folder("track.wav", "Best New Techno (Raw / Deep / Hypnotic)") == "Techno (Raw - Deep - Hypnotic)"
+    for separator in ("/", " /", "/ ", "\\", " – ", "—", "- ", " -"):
+        for genre, expected in (
+            ("House Tech / Latin Tech", "Tech House"),
+            ("Melodic House & Techno / Melodic Techno", "Melodic House & Techno"),
+            ("Minimal / Deep Tech / Deep Tech", "Minimal - Deep Tech"),
+            ("Techno (Peak Time / Driving) / Psy-Techno", "Techno (Peak Time - Driving)"),
+            ("Trance (Raw / Deep / Hypnotic) / Deep Trance", "Trance"),
+            ("UK Garage / Bassline", "Uk Garage"),
+        ):
+            variant = genre.replace(" / ", separator)
+            assert normalize_genre(variant) == expected, variant
     assert normalize_genre("UK GARAGE") == "Uk Garage"
     assert canonical_genre_tag("Hardgroove | Techno/HardGroove") == "Hard Groove"
     assert canonical_genre_tag("Techno (Raw / Deep / Hypnotic)") == "Techno (Raw - Deep - Hypnotic)"
@@ -506,6 +523,139 @@ def test_only_new():
     assert raw_genre(os.path.join(peak_time, "B - New.wav")) == compound_genre
     assert os.path.exists(os.path.join(root, "House", "House", "C - Same (Extended Mix).wav"))
     assert not os.path.exists(new)
+
+
+def test_compound_genres_in_packs():
+    for families in (True, False):
+        root = os.path.join(TMP, f"compound-pack-{families}")
+        target = os.path.join(root, "House", "Tech House") if families else os.path.join(root, "Tech House")
+        trance = os.path.join(root, "Dance & Mainstage", "Trance") if families else os.path.join(root, "Trance")
+        protected = os.path.join(root, "Edits")
+        old = make(os.path.join(target, "A - Old.wav"), 1, "A", "Old", "Tech House")
+        edit = make(os.path.join(protected, "B - Edit.wav"), 2, "B", "Edit", "House Tech/Latin Tech")
+        opts = pl.Options(root=root, families=families, only_new=True, protected=[protected], dedupe=False,
+                          online=False, bpm_folders=False, clean_sites=False)
+        _, errors = pl.Organizer(opts).run()
+        assert not errors, errors
+
+        direct_tag = "House Tech/Latin Tech"
+        pack_tag = "Tech House — Latin Tech"
+        new = make(os.path.join(root, "C - New.wav"), 3, "C", "New", direct_tag)
+        pack_track = make(os.path.join(TMP, "compound-pack-input", "D - Pack.wav"), 4, "D", "Pack", pack_tag)
+        archive = os.path.join(root, "New release.zip")
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.write(pack_track, arcname=os.path.basename(pack_track))
+        untagged = make(os.path.join(TMP, "compound-pack-input", "E - Untagged.wav"), 5, "E", "Untagged")
+        trance_archive = os.path.join(root, "Best New Trance (Raw - Deep - Hypnotic).zip")
+        with zipfile.ZipFile(trance_archive, "w") as bundle:
+            bundle.write(untagged, arcname=os.path.basename(untagged))
+
+        preview = pl.Organizer(opts)
+        assert preview.only_new and preview.preview()["archives_pending"] == 2
+        direct_destination = os.path.join(target, os.path.basename(new))
+        pack_destination = os.path.join(target, os.path.basename(pack_track))
+        trance_destination = os.path.join(trance, os.path.basename(untagged))
+        assert preview.plan == [("move", new, direct_destination)]
+        _, errors = pl.Organizer(opts).run(expect=preview.snapshot)
+        assert not errors, errors
+        assert raw_genre(direct_destination) == direct_tag
+        assert raw_genre(pack_destination) == pack_tag
+        assert raw_genre(trance_destination) == "Trance"
+        assert raw_genre(old) == "Tech House" and raw_genre(edit) == direct_tag
+
+        complete = pl.Organizer(opts)
+        assert not complete.preview()["archives_pending"] and not complete.plan
+        _, errors = pl.undo_last(root)
+        assert not errors, errors
+        assert os.path.exists(new) and os.path.exists(archive) and os.path.exists(trance_archive)
+        assert not os.path.exists(direct_destination) and not os.path.exists(pack_destination)
+        assert not os.path.exists(trance_destination)
+
+
+def test_appended_bpm_cleanup():
+    from organizador.tags import clean_file_name, read_info
+
+    assert strip_bpm_suffix("Zig Zag (Original Mix) 137", 137) == "Zig Zag (Original Mix)"
+    assert strip_bpm_suffix("Track (Len Faki Reassembly 1) 135", 135) == "Track (Len Faki Reassembly 1)"
+    assert strip_bpm_suffix("Track (Extended) 137", 137) == "Track (Extended)"
+    assert strip_bpm_suffix("Track (Artist (BE) Remix) 137", 137) == "Track (Artist (BE) Remix)"
+    assert strip_bpm_suffix("Track (Extended Mix) (Clean) 9A 130", 130) == "Track (Extended Mix) (Clean) 9A"
+    assert strip_bpm_suffix("Track [BPM: 137.5]") == "Track"
+    assert strip_bpm_suffix("Track (Original Mix) 137,5", 137.5) == "Track (Original Mix)"
+    assert strip_bpm_suffix("Tor 8 (Original Mix) 137", 137) == "Tor 8 (Original Mix)"
+    assert strip_bpm_suffix("Title 137", 137) == "Title 137"
+    assert strip_bpm_suffix("Original Mix 137", 136) == "Original Mix 137"
+    assert strip_bpm_suffix("Track (Original Mix) 137") == "Track (Original Mix) 137"
+    assert strip_bpm_suffix("Track (Original Mix) 2016", 137) == "Track (Original Mix) 2016"
+    assert clean_file_name("A - 137 BPM.wav", "A", 137) is None
+
+    def track(path, seconds, name):
+        path = make(path, seconds, "Artist", name + " (Original Mix) 137", "Techno")
+        audio = WAVE(path)
+        audio.tags.add(TBPM(encoding=3, text=["137"]))
+        audio.save()
+        return path
+
+    root = os.path.join(TMP, "bpm-title-cleanup")
+    target = os.path.join(root, "Techno", "Techno")
+    old = track(os.path.join(target, "Artist - Old (Original Mix) 137.wav"), 1, "Old")
+    opts = pl.Options(root=root, only_new=True, extract=False, online=False, bpm_folders=False,
+                      dedupe=False, clean_sites=False)
+    _, errors = pl.Organizer(opts).run()
+    assert not errors, errors
+
+    opts.clean_sites = opts.rename_packs = True
+    track(os.path.join(root, pl.INBOX, "Artist - New (Original Mix) 137.wav"), 2, "New")
+    _, errors = pl.Organizer(opts).run()
+    assert not errors, errors
+    info = read_info(os.path.join(target, "Artist - New (Original Mix).wav"))
+    assert info["title"] == "New (Original Mix)" and info["bpm"] == 137
+    assert read_info(old)["title"] == "Old (Original Mix) 137"
+
+    opts.clean_sites_all = True
+    _, errors = pl.Organizer(opts).run()
+    assert not errors, errors
+    info = read_info(old)
+    assert info["title"] == "Old (Original Mix)" and info["bpm"] == 137
+    _, errors = pl.undo_last(root)
+    assert not errors, errors
+    assert read_info(old)["title"] == "Old (Original Mix) 137"
+
+
+def test_numbered_copy_cleanup_and_conflicts():
+    from organizador.tags import clean_file_name, clean_sites, read_info, strip_copy_suffix
+
+    assert strip_copy_suffix("Repeat Original Mix(1)") == "Repeat Original Mix"
+    assert strip_copy_suffix("Repeat (Original Mix) (2)") == "Repeat (Original Mix)"
+    assert strip_copy_suffix("Part (1)") == "Part (1)"
+    assert clean_file_name("Joeski, Sama (1) - Track Original Mix(1).wav") == "Joeski, Sama - Track Original Mix.wav"
+
+    root = os.path.join(TMP, "numbered-copy-tags")
+    track = make(os.path.join(root, "Track.wav"), 1, "Joeski, Sama (1)", "Track Original Mix(1)")
+    assert clean_sites(track, write=False) == 2
+    assert clean_sites(track) == 2
+    assert read_info(track)["artist"] == "Joeski, Sama"
+    assert read_info(track)["title"] == "Track Original Mix"
+
+    root = os.path.join(TMP, "numbered-copy-conflicts")
+    target = make(os.path.join(root, "Techno", "Track.wav"), 1, "A", "Older track", "Techno")
+    opts = pl.Options(root=root, families=False, only_new=True, extract=False, online=False, bpm_folders=False,
+                      dedupe=False, write_tags=False, clean_sites=False)
+    _, errors = pl.Organizer(opts).run()
+    assert not errors, errors
+    incoming = make(os.path.join(root, "Downloads", "Track.wav"), 3, "B", "Different track", "Techno")
+    preview = pl.Organizer(opts)
+    assert preview.preview()["name_conflicts"] == 1 and not preview.plan
+    _, errors = pl.Organizer(opts).run(expect=preview.snapshot)
+    assert len(errors) == 1 and target in errors[0] and incoming in errors[0]
+    assert read_info(target)["title"] == "Older track" and read_info(incoming)["title"] == "Different track"
+    assert not os.path.exists(os.path.join(root, "Techno", "Track (1).wav"))
+    assert pl.Organizer(opts).is_new(incoming)
+
+    os.rename(target, os.path.join(root, "Techno", "Older track.wav"))
+    _, errors = pl.Organizer(opts).run()
+    assert not errors, errors
+    assert read_info(target)["title"] == "Different track" and not os.path.exists(incoming)
 
 
 def test_undo_history_and_report():
@@ -1955,6 +2105,9 @@ if __name__ == "__main__":
         test_new_tracks_outside_inbox()
         test_protected_and_skip()
         test_only_new()
+        test_compound_genres_in_packs()
+        test_appended_bpm_cleanup()
+        test_numbered_copy_cleanup_and_conflicts()
         test_undo_history_and_report()
         test_site_names()
         test_unticked_on_first_run_stay_known()

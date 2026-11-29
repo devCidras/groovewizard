@@ -169,6 +169,7 @@ _GENRE_TAGS = {_genre_tag_key(genre): genre for genre in FAMILY_OF}
 _GENRE_TAGS.update({_genre_tag_key(spelling): genre for genre, variants in GENRE_TAG_SPELLINGS.items()
                     for spelling in (genre, *variants)})
 _GENRE_FOLDERS = FAMILY_OF.keys() | {genre for genre in ALIAS.values() if genre}
+_GENRE_SEPARATOR = re.compile(r" *[/\\\u2012-\u2015] *| *- +| +- *")
 
 
 def canonical_genre_tag(raw):
@@ -186,20 +187,20 @@ def normalize_genre(raw):
         return None
     first = re.sub(r"^\(\d+\)", "", first).strip()  # ID3v1 "(13)Pop"
     first = canonical_genre_tag(first) or first
-    first = first.replace("/", "-").replace("\\", "-")  # Beatport "Techno (Peak Time / Driving)"
-    first = re.sub(r'[<>:"?*\x00-\x1f]', "", first)
-    first = re.sub(r"\s+", " ", first).strip(" .").title()
+    tag = re.sub(r'[<>:"?*\x00-\x1f]', "", first)
+    tag = re.sub(r"\s+", " ", tag).strip(" .").title()
+    first = tag.replace("/", "-").replace("\\", "-")
     if first.upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                           *(f"LPT{i}" for i in range(1, 10))}:
         first += "_"
     if first not in ALIAS and first not in _GENRE_FOLDERS:
         # A genre tag may append a subgenre. Use the longest known category before the suffix.
-        prefix, separator, suffix = first.rpartition(" - ")
-        while separator and suffix:
-            if prefix.count("(") == prefix.count(")") and (prefix in _GENRE_FOLDERS or ALIAS.get(prefix)):
-                first = prefix
+        candidate = _GENRE_SEPARATOR.sub(" - ", tag).strip()
+        while candidate:
+            if (candidate in _GENRE_FOLDERS or ALIAS.get(candidate)) and candidate.count("(") == candidate.count(")"):
+                first = candidate
                 break
-            prefix, separator, suffix = prefix.rpartition(" - ")
+            candidate = candidate.rpartition(" - ")[0]
     g = ALIAS.get(first, first) or None
     return None if g and g.startswith(("_", ".")) else g  # "_quarentena" etc. are the app's own folders
 
@@ -589,13 +590,60 @@ def _name_title(path):
 _BAD_NAME_LEN = 120  # characters; the full path is checked again before the move
 _BARE_VERSION = re.compile(r"\b(?:extended|original|club|radio|dub|instrumental|vocal)\s+(?:mix|edit|version)\b", re.I)
 _BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_TEMPO_NUMBER = r"[0-9]{2,3}(?:[.,][0-9]+)?"
+_MARKED_TEMPO = re.compile(rf"(?<!\w)(?:bpm\s*:?\s*(?P<before>{_TEMPO_NUMBER})|(?P<after>{_TEMPO_NUMBER})\s*bpm)"
+                          r"\s*(?P<close>[\])])?\s*\Z", re.I)
+_BARE_TEMPO = re.compile(rf"\s+({_TEMPO_NUMBER})\s*\Z")
+_VERSION_SUFFIX = re.compile(
+    r"\b(?:mix|remix|rework|edit|version|reassembly|remake|bootleg|dub|refix|flip|vip|extended)\b[^()[\]]*[\])]"
+    r"(?:\s+\((?:clean|dirty|explicit)\))?(?:\s+(?:[1-9]|1[0-2])[AB])?\Z"
+    r"|\b(?:remix|edit|rework|reassembly|(?:extended|original|club|radio|dub|instrumental|vocal)\s+mix)\Z", re.I)
+_COPY_SUFFIX = re.compile(r"\s*\([1-9][0-9]?\)\s*\Z")
+_CATALOGUE_ARTIST = re.compile(r"(^|[,;&/]\s*)(Sama)\s+\(1\)(?=\s*(?:[,;&/]|\Z))", re.I)
+
+
+def strip_bpm_suffix(text, bpm=None):
+    """Remove a marked tempo, or a matching BPM appended to a version suffix."""
+    marked = _MARKED_TEMPO.search(text)
+    if marked:
+        number = marked["before"] or marked["after"]
+        base = text[:marked.start()].rstrip()
+        close = marked["close"]
+        if close:
+            if not base.endswith("(" if close == ")" else "["):
+                return text
+            base = base[:-1]
+        elif base.endswith(("(", "[")):
+            return text
+    else:
+        bare = _BARE_TEMPO.search(text)
+        if not bare or bpm is None:
+            return text
+        number = bare[1]
+        base = text[:bare.start()].rstrip(" \t-|–—:")
+        if not _VERSION_SUFFIX.search(base):
+            return text
+    cleaned = base.rstrip(" \t-|–—:")
+    tempo = float(number.replace(",", "."))
+    return cleaned if 50 <= tempo <= 250 and (marked or tempo == bpm) and re.search(r"\w", cleaned) else text
+
+
+def strip_copy_suffix(text):
+    """Remove a numbered copy suffix following a mix/version label."""
+    match = _COPY_SUFFIX.search(text)
+    return text[:match.start()] if match and _VERSION_SUFFIX.search(text[:match.start()]) else text
+
+
+def _clean_title(text, bpm):
+    return strip_copy_suffix(strip_bpm_suffix(text, bpm))
 
 
 def pack_file_name(path, info):
     """'Artist - Title (Extended Mix).ext' from the tags, for tracks that came out of a pack; None when unsure.
     The version comes from the title tag, else from the current file name; none is invented. If the old name says
     'extended' and the new one would not, the file keeps its name (dedupe prefers Extended by name)."""
-    a, t = strip_sites(info.get("artist") or "").strip(), strip_sites(info.get("title") or "").strip()
+    a = _CATALOGUE_ARTIST.sub(r"\1\2", strip_sites(info.get("artist") or "")).strip()
+    t = _clean_title(strip_sites(info.get("title") or ""), info.get("bpm")).strip()
     if not (a and t):
         return None
     if not _REMIX.search(t):  # 'Groove' in the tag, 'Groove (Extended Mix)' in the file name
@@ -637,8 +685,8 @@ def _plain(s):
     return re.sub(r"[\W_]+", "", s)
 
 
-def clean_file_name(path, artist=""):
-    """Same name without the download site and the track number: '05. Artist - Title - www.djsoundtop.com.mp3' ->
+def clean_file_name(path, artist="", bpm=None):
+    """Same name without the download site, track number or appended tempo: '05. Artist - Title - www.djsoundtop.com.mp3' ->
     'Artist - Title.mp3'. Nothing is added or guessed. The number stays when the name starts with the artist from the
     tags (the number is part of the artist: '808 State', '6 Sense'). None when nothing would change."""
     stem, ext = os.path.splitext(os.path.basename(path))
@@ -648,6 +696,8 @@ def clean_file_name(path, artist=""):
     m = _TRACK_NUM.match(cut)
     if m and not (artist and _plain(artist) and _plain(cut[len(m.group(1) or ""):]).startswith(_plain(artist))):
         cut = (m.group(1) or "") + cut[m.end():]  # only the number: a '[Live] ' or '[9A] ' before it stays
+    prefix, sep, title = cut.partition(" - ")
+    cut = _CATALOGUE_ARTIST.sub(r"\1\2", prefix) + sep + _clean_title(title, bpm) if sep else _clean_title(cut, bpm)
     if cut == stem:  # nothing to take out: never touch the name (not even its spacing)
         return None
     new = re.sub(r"\s+", " ", cut).strip(" .-_|–—:")
@@ -726,12 +776,8 @@ def strip_sites(text):
     return out if re.search(r"\w", out) else ""
 
 
-def _has_site(text):
-    return strip_sites(text) != text
-
-
 def clean_sites(path, write=True):
-    """Removes download-site names from album/title/comment/... Returns number of fields changed."""
+    """Remove sites from text tags and appended tempo from titles. Return the number of fields changed."""
     if write:
         return fix_tags(path, clean=True)[1]
     f = _load(path)
@@ -740,6 +786,8 @@ def clean_sites(path, write=True):
 
 def _clean(f, ext, write):
     id3 = ext in ID3_EXT
+    kind = "id3" if id3 else "mp4" if ext == ".m4a" else "vorbis"
+    bpm = _bpm_tag(f.tags)
     changed = 0
     for key in list(f.tags.keys()):
         if id3:
@@ -760,9 +808,15 @@ def _clean(f, ext, write):
             if (key.lower() if isinstance(key, str) else key) not in _OTHER_TEXT and key not in _OTHER_TEXT:
                 continue
             old = [str(x) for x in f.tags[key]]
-        if not any(_has_site(x) for x in old):
+        new = [strip_sites(value) for value in old]
+        field = fid if id3 else key.lower() if kind == "vorbis" else key
+        if field == _TITLE[kind]:
+            new = [_clean_title(value, bpm) for value in new]
+        elif field == _ARTIST[kind]:
+            new = [_CATALOGUE_ARTIST.sub(r"\1\2", value) for value in new]
+        if old == new:
             continue
-        new = [c for c in (strip_sites(x) for x in old) if c]
+        new = [value for value in new if value]
         changed += 1
         if not write:
             continue
@@ -802,7 +856,7 @@ def _save_cover(f, ext, v2_version):
 
 
 def fix_tags(path, genre=None, clean=False, *, credits=None):
-    """genre: None = leave, '' = remove, text = set. One save for both edits. -> (genre_changed, site_fields_changed)."""
+    """genre: None = leave, '' = remove, text = set. One save for all edits. -> (genre_changed, fields_cleaned)."""
     f = _load(path)
     if f is None:
         raise ValueError("formato nao reconhecido")

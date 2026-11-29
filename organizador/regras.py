@@ -66,6 +66,7 @@ GENRE_TAG_SPELLINGS = {
 
 # Untagged files: genre from the pack/folder name they came from. Order matters: most specific first.
 FOLDER_RULES = [
+    (r"\btrance[\W_]+(?:raw[\W_]+deep|main[\W_]+floor)\b", "Trance"),
     (r"raw[\W_]+deep|techno_raw|\(r h\)|\(r_d_h\)", "Techno (Raw - Deep - Hypnotic)"),
     (r"melodic house|melodic h&t", "Melodic House & Techno"),
     (r"indie tech", "Indie Tech"),
