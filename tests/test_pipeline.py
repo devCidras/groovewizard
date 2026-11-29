@@ -1901,9 +1901,12 @@ def test_genre_spelling_preview_and_undo():
     afro = make(os.path.join(root, "House", "House", "Afro.wav"), genre="Afro House")
     schranz = make(os.path.join(root, "Techno", "Hard Techno", "Schranz.wav"), genre="Schranz")
     schranz_variant = make(os.path.join(root, "Techno", "Hard Techno", "Variant.wav"), genre="Hard Techno-Schranz")
+    generic_dance = make(os.path.join(root, "Sem Genero", "Dance.wav"), genre="Танцевальная музыка")
+    generic_electronic = make(os.path.join(root, "Sem Genero", "Electronic.wav"), genre="Электронная Музыка")
     opts = pl.Options(root=root, extract=False, dedupe=False, online=False, bpm_folders=False, clean_sites=False)
     expected = {("tags", hard_groove, "Hard Groove"), ("tags", peak_time, "Techno (Peak Time - Driving)"),
-                ("tags", uk_garage, "UK Garage"), ("tags", schranz_variant, "Schranz")}
+                ("tags", uk_garage, "UK Garage"), ("tags", schranz_variant, "Schranz"),
+                ("tags", generic_dance, ""), ("tags", generic_electronic, "")}
     org = pl.Organizer(opts)
     assert org.preview()["tags_pending"] == len(expected)
     assert set(org.plan) == expected
@@ -1919,6 +1922,8 @@ def test_genre_spelling_preview_and_undo():
     assert raw_genre(peak_time) == "Techno (Peak Time / Driving)"
     assert raw_genre(uk_garage) == "Uk Garage"
     assert raw_genre(schranz_variant) == "Hard Techno-Schranz"
+    assert raw_genre(generic_dance) == "Танцевальная музыка"
+    assert raw_genre(generic_electronic) == "Электронная Музыка"
 
 
 if __name__ == "__main__":

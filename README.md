@@ -21,7 +21,7 @@ Called <i>Cratekeeper</i> up to 1.1.0; updating keeps settings, keys and history
 
 ## Como usar
 
-1. Descarrega o instalador e verifica a respetiva soma SHA-256. Na primeira utilização, escolhe o idioma e lê os termos. A **Biblioteca DJ**, o **Radar DJ** e a comparação das duas cópias chegaram ao repositório depois da versão 1.9.1. Para os experimentar antes do próximo instalador, executa a app a partir do código. [Releases](../../releases/latest) · [Verificar o download](#verificar-o-download) · [Executar a partir do código](#para-programadores)
+1. Descarrega o instalador e verifica a respetiva soma SHA-256. Na primeira utilização, escolhe o idioma e lê os termos. A **Biblioteca DJ**, o **Radar DJ** e a comparação das duas cópias estão disponíveis a partir da versão 1.10.0. [Releases](../../releases/latest) · [Verificar o download](#verificar-o-download) · [Executar a partir do código](#para-programadores)
 2. Em **Pasta das músicas**, carrega em **Escolher…** e indica a pasta da biblioteca. Em **Ferramentas → Pastas protegidas**, podes excluir os teus edits ou sets preparados.
 3. Carrega em **Pré-visualizar**. Abre **Ver lista** ou, se a previsão só contiver repetidas, **Ver repetidas**. Revê as ações e desmarca o que queres manter.
 4. Fecha o rekordbox ou o Serato. Para aplicar a seleção, usa **Organizar com as marcadas** dentro da lista. O botão **Organizar** da janela principal executa a organização completa segundo as opções atuais.
@@ -200,7 +200,7 @@ python app.py
 
 ### Getting started
 
-1. Download the latest published installer and verify its SHA-256 checksum. On first launch, choose your language and review the terms. **DJ library**, **Radar DJ** and side-by-side duplicate review were added to the repository after version 1.9.1. You can run from source to try them before the next installer. [Releases](../../releases/latest) · [Verify the download](#verificar-o-download) · [Run from source](#para-programadores)
+1. Download the latest published installer and verify its SHA-256 checksum. On first launch, choose your language and review the terms. **DJ library**, **Radar DJ** and side-by-side duplicate review are available from version 1.10.0. [Releases](../../releases/latest) · [Verify the download](#verificar-o-download) · [Run from source](#para-programadores)
 2. Choose your **Music folder**. Use **Tools** to protect any subfolders you want to leave untouched.
 3. Select **Preview**, then **See list**, or **See duplicates** if all the proposed changes are duplicates. Untick any actions you want to skip.
 4. Close rekordbox or Serato. Select **Organize with the ticked ones** in the list to apply your selection, or **Organize** in the main window for a full run with the current options.

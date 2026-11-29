@@ -40,8 +40,9 @@ _GROUPS = {
             "K-Pop", "Trap - Future Bass", "Funk - Soul", "Blues", "Halftime", "Pokémon"],
 }
 # tags that say nothing about the style: treated as "no genre" so the online lookup tries
+GENERIC_CYRILLIC_GENRES = ("Электронная Музыка", "Танцевальная Музыка")
 _GENERIC = ["Unknown", "Other", "Various", "Club", "Electronic", "Compilation Electronic", "Compilation Electronica",
-            "Électronique", "Электронная Музыка", "Танцевальная Музыка"]
+            "Électronique", *GENERIC_CYRILLIC_GENRES]
 ALIAS = {**{g: "" for g in _GENERIC}, **{s: g for g, subs in _GROUPS.items() for s in subs}}
 
 # Equivalent spellings for the genre tag. Folder aliases above also group distinct styles.
