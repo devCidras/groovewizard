@@ -49,6 +49,13 @@ def test_rules():
     assert normalize_genre("https://electronicfresh.com") is None
     assert normalize_genre("Electronic") is None
     assert normalize_genre("Tech House, Deep House") == "Tech House"
+    assert normalize_genre("House Tech / Latin Tech") == "Tech House"
+    assert normalize_genre("Melodic House & Techno / Melodic Techno") == "Melodic House & Techno"
+    assert normalize_genre("Minimal / Deep Tech / Deep Tech") == "Minimal - Deep Tech"
+    assert normalize_genre("Techno (Peak Time / Driving) / Psy-Techno") == "Techno (Peak Time - Driving)"
+    assert normalize_genre("Trance (Main Floor) / Uplifting Trance") == "Trance"
+    assert normalize_genre("Trance (Raw / Deep / Hypnotic) / Deep Trance") == "Trance"
+    assert normalize_genre("Custom Genre - Custom Style") == "Custom Genre - Custom Style"
     assert normalize_genre("UK GARAGE") == "Uk Garage"
     assert canonical_genre_tag("Hardgroove | Techno/HardGroove") == "Hard Groove"
     assert canonical_genre_tag("Techno (Raw / Deep / Hypnotic)") == "Techno (Raw - Deep - Hypnotic)"
@@ -464,7 +471,8 @@ def test_protected_and_skip():
 
 def test_only_new():
     root = os.path.join(TMP, "novas")
-    old = make(os.path.join(root, "solta", "A - Old.wav"), 1, "A", "Old", "Techno")
+    peak_time = os.path.join(root, "Techno", "Techno (Peak Time - Driving)")
+    old = make(os.path.join(root, "solta", "A - Old.wav"), 1, "A", "Old", "Techno (Peak Time / Driving)")
     opts = pl.Options(root=root, online=False, bpm_folders=False, dedupe=True, only_new=True)
     org = pl.Organizer(opts)
     assert org.preview()["only_new_first"] == 1
@@ -479,19 +487,23 @@ def test_only_new():
     assert os.path.exists(old) and pl.Organizer(opts).only_new_first  # still sorts everything next time
     rep, _ = pl.Organizer(opts).run()  # first organize of this library: everything is sorted, and the user is told
     assert rep["only_new_first"] == 1 and not os.path.exists(old)
-    old = os.path.join(root, "Techno", "Techno", "A - Old.wav")
+    old = os.path.join(peak_time, "A - Old.wav")
     assert os.path.exists(old) and "only_new_first" not in pl.Organizer(opts).run()[0]  # from now on: only new
-    new = make(os.path.join(root, "B - New.wav"), 3, "B", "New", "Techno")
+    compound_genre = "Techno (Peak Time / Driving) / Psy-Techno"
+    new = make(os.path.join(root, "B - New.wav"), 3, "B", "New", compound_genre)
     dup_old = make(os.path.join(root, "solta", "C - Same (Original Mix).wav"), 2, "C", "Same (Original Mix)", "House")
     org = pl.Organizer(opts)
     org.known[0].add(org._rel(dup_old))  # pretend it was there before
     org.known[1].add(os.path.getsize(dup_old))
     pl._write_json(org._inventory_path, {"paths": sorted(org.known[0]), "sizes": sorted(org.known[1])})
     make(os.path.join(root, pl.INBOX, "C - Same (Extended Mix).wav"), 4, "C", "Same (Extended Mix)", "House")
+    org = pl.Organizer(opts)
+    org.preview()
+    assert ("move", new, os.path.join(peak_time, "B - New.wav")) in org.plan
     rep, errs = pl.Organizer(opts).run()
     assert not errs, errs
     assert os.path.exists(old) and os.path.exists(dup_old)  # old tracks: not moved, not removed as duplicates
-    assert os.path.exists(os.path.join(root, "Techno", "Techno", "B - New.wav"))
+    assert raw_genre(os.path.join(peak_time, "B - New.wav")) == compound_genre
     assert os.path.exists(os.path.join(root, "House", "House", "C - Same (Extended Mix).wav"))
     assert not os.path.exists(new)
 

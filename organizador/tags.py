@@ -16,7 +16,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 from mutagen.wave import WAVE
 
-from .regras import ALIAS, FAMILIES, FOLDER_RULES, GENRE_TAG_SPELLINGS
+from .regras import ALIAS, FAMILY_OF, FOLDER_RULES, GENRE_TAG_SPELLINGS
 
 AUDIO = {".mp3", ".flac", ".aiff", ".aif", ".wav", ".m4a"}
 LOSSLESS = {".flac", ".wav", ".aiff", ".aif"}
@@ -165,9 +165,10 @@ def _genre_tag_key(value):
     return re.sub(r"[\s/\u200b\ufeff\u2010-\u2015-]+", "", value)
 
 
-_GENRE_TAGS = {_genre_tag_key(genre): genre for genres in FAMILIES.values() for genre in genres}
+_GENRE_TAGS = {_genre_tag_key(genre): genre for genre in FAMILY_OF}
 _GENRE_TAGS.update({_genre_tag_key(spelling): genre for genre, variants in GENRE_TAG_SPELLINGS.items()
                     for spelling in (genre, *variants)})
+_GENRE_FOLDERS = FAMILY_OF.keys() | {genre for genre in ALIAS.values() if genre}
 
 
 def canonical_genre_tag(raw):
@@ -191,6 +192,14 @@ def normalize_genre(raw):
     if first.upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                           *(f"LPT{i}" for i in range(1, 10))}:
         first += "_"
+    if first not in ALIAS and first not in _GENRE_FOLDERS:
+        # A genre tag may append a subgenre. Use the longest known category before the suffix.
+        prefix, separator, suffix = first.rpartition(" - ")
+        while separator and suffix:
+            if prefix.count("(") == prefix.count(")") and (prefix in _GENRE_FOLDERS or ALIAS.get(prefix)):
+                first = prefix
+                break
+            prefix, separator, suffix = prefix.rpartition(" - ")
     g = ALIAS.get(first, first) or None
     return None if g and g.startswith(("_", ".")) else g  # "_quarentena" etc. are the app's own folders
 
