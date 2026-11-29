@@ -16,7 +16,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 from mutagen.wave import WAVE
 
-from .regras import ALIAS, FAMILY_OF, FOLDER_RULES, GENRE_TAG_SPELLINGS
+from .regras import ALIAS, AMBIGUOUS_GENRE_TAGS, FAMILY_OF, FOLDER_RULES, GENRE_TAG_SPELLINGS
 
 AUDIO = {".mp3", ".flac", ".aiff", ".aif", ".wav", ".m4a"}
 LOSSLESS = {".flac", ".wav", ".aiff", ".aif"}
@@ -162,12 +162,13 @@ def raw_genre(path):
 
 def _genre_tag_key(value):
     value = unicodedata.normalize("NFKC", value).casefold()
-    return re.sub(r"[\s/\u200b\ufeff\u2010-\u2015-]+", "", value)
+    return re.sub(r"[\s/\\\u200b\ufeff\u2010-\u2015-]+", "", value)
 
 
 _GENRE_TAGS = {_genre_tag_key(genre): genre for genre in FAMILY_OF}
 _GENRE_TAGS.update({_genre_tag_key(spelling): genre for genre, variants in GENRE_TAG_SPELLINGS.items()
                     for spelling in (genre, *variants)})
+_AMBIGUOUS_GENRE_KEYS = {_genre_tag_key(genre) for genre in AMBIGUOUS_GENRE_TAGS}
 _GENRE_FOLDERS = FAMILY_OF.keys() | {genre for genre in ALIAS.values() if genre}
 _GENRE_SEPARATOR = re.compile(r" *[/\\\u2012-\u2015] *| *- +| +- *")
 
@@ -178,12 +179,16 @@ def canonical_genre_tag(raw):
     return next(iter(genres)) if len(genres) == 1 else None
 
 
+def is_ambiguous_genre_tag(raw):
+    return _genre_tag_key(LIST_SEP.sub(" ", raw)) in _AMBIGUOUS_GENRE_KEYS
+
+
 def normalize_genre(raw):
     """'house; tech house' -> 'House'; site spam / generic -> None. Result is a folder name."""
-    if not raw or not raw.strip():
+    if not raw or not raw.strip() or is_ambiguous_genre_tag(raw):
         return None
     first = LIST_SEP.split(raw)[0].strip()
-    if SPAM.search(first):
+    if SPAM.search(first) or is_ambiguous_genre_tag(first):
         return None
     first = re.sub(r"^\(\d+\)", "", first).strip()  # ID3v1 "(13)Pop"
     first = canonical_genre_tag(first) or first
@@ -881,7 +886,14 @@ def fix_tags(path, genre=None, clean=False, *, credits=None):
                 elif key in f.tags:
                     del f.tags[key]
     if g or s or credits:
-        _save(f, ext, version)
+        # A genre-only edit must keep the legacy title, album and other ID3v1 fields.
+        legacy = _id3v1(path) if ext == ".mp3" and g and not s and not credits else b""
+        if len(legacy) == 128:
+            genres = f.tags["TCON"].genres if genre else ()
+            code = TCON.GENRES.index(genres[0]) if genres and genres[0] in TCON.GENRES else 255
+            _save(f, ext, version, id3v1=legacy[:-1] + bytes([code]))
+        else:
+            _save(f, ext, version)
     return g, s
 
 

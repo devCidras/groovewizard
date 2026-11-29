@@ -17,11 +17,10 @@ _GROUPS = {
     "Hard Techno": ["Hard Techno-Schranz", "Hardtechno", "Schranz", "Techno-Schranz", "Industrial", "Industrial Techno"],
     "Techno House": ["Techno-House", "Электронная Музыка Техно-Хаус"],
     "Melodic House & Techno": ["Melodic House", "Melodic Techno", "Melodic House & Techno - Melodic House"],
-    "House": ["Dance - House", "Afro House", "Latin House", "Jackin House", "Jackin' House", "French House", "Disco",
-              "Dark Disco", "Tribal", "Funky-Vocal-Disco-Club House", "Organic House - Downtempo", "Electro Techno-House",
-              "Electro-Techno-House-Dance", "Electro Techno-House Rock Hard Rock", "Afro House - Afro Melodic", "Afro House - Afro - Latin", "Afro Melodic",
-              "Afro - Latin", "Amapiano"],
-    "Tech House": ["Tech House - Latin Tech", "Groovy Minimal Tech House", "House Tech", "Latin Tech", "Tech"],
+    "House": ["Afro House", "Latin House", "Jackin House", "Jackin' House", "French House", "Disco",
+              "Dark Disco", "Funky-Vocal-Disco-Club House", "Afro House - Afro Melodic", "Afro House - Afro - Latin",
+              "Afro Melodic", "Amapiano"],
+    "Tech House": ["Tech House - Latin Tech", "Groovy Minimal Tech House", "House Tech", "Latin Tech"],
     "Deep House": ["House Deep"],
     "Progressive House": ["House Progressive"],
     "Trance": ["Trance (Main Floor)", "Trance (Raw - Deep - Hypnotic)", "Psy-Trance", "Trance Modern"],
@@ -33,10 +32,10 @@ _GROUPS = {
     "Minimal - Deep Tech": ["Minimal", "Deep Tech", "Minimal-Deep Tech", "Minimal House", "Minimal Techno",
                             "Minimal-Tech House", "Minimal - Deep Tech - Minimal House"],
     "Uk Garage": ["Uk Garage - Bassline", "Future Garage"],
-    "Dance": ["Dance - Pop", "Dance-Pop", "Dance - Electro Pop", "Edm", "Dance - Electronic", "Electro House"],
+    "Dance": ["Dance - Pop", "Dance-Pop", "Dance - Electro Pop", "Electro House"],
     # genres with too few tracks for their own folder
     OTHER: ["Pop", "Alternative Rock", "Klassiek", "Dub", "Hardstyle", "Pop Rock", "Tek", "Hard Dance - Hardcore - Neo Rave",
-            "Dj Tools - Acapellas", "Hip-Hop-Rap", "Brazilian Funk", "Contemporary Christian", "Hard Rock", "Classical",
+            "Dj Tools", "Dj Tools - Acapellas", "Hip-Hop-Rap", "Brazilian Funk", "Contemporary Christian", "Hard Rock", "Classical",
             "K-Pop", "Trap - Future Bass", "Funk - Soul", "Blues", "Halftime", "Pokémon"],
 }
 # tags that say nothing about the style: treated as "no genre" so the online lookup tries
@@ -45,23 +44,56 @@ _GENERIC = ["Unknown", "Other", "Various", "Club", "Electronic", "Compilation El
             "Électronique", *GENERIC_CYRILLIC_GENRES]
 ALIAS = {**{g: "" for g in _GENERIC}, **{s: g for g, subs in _GROUPS.items() for s in subs}}
 
-# Equivalent spellings for the genre tag. Folder aliases above also group distinct styles.
+# Source tags that are too broad or contradictory to identify a genre.
+AMBIGUOUS_GENRE_TAGS = (
+    "Afro Latin",
+    "Dance House",
+    "Dance Electronic",
+    "EDM",
+    "Electronic",
+    "Electro Techno House",
+    "Electro Techno House Dance",
+    "Electro Techno House Rock Hard Rock",
+    "Organic House Downtempo",
+    "Tech",
+    "Tribal",
+)
+
+# Preferred genre tags and the source labels they replace. Folder aliases also group distinct styles.
 GENRE_TAG_SPELLINGS = {
-    "Afro House": (),
+    "Afro House": ("Afro House / Afro Melodic", "Afro House / Afro / Latin", "Afro Melodic"),
+    "Ambient - Experimental": (),
+    "Bass - Club": (),
+    "Bass House": ("Bass House Weirdo Cool",),
     "Breaks - Breakbeat - UK Bass": (),
+    "Dance": ("Dance / Pop", "Dance / Electro Pop"),
     "Deep House": ("House Deep",),
+    "DJ Tools": ("DJ Tools / Acapellas",),
     "Drum & Bass": ("Drum And Bass", "Drum N Bass", "DnB"),
-    "Electronica - Downtempo": (),
+    "Electro": ("Electro (Classic / Detroit / Modern)",),
+    "Electro House": (),
+    "Electronica - Downtempo": ("Electronica", "Downtempo", "Chill"),
     "Hard Groove": ("Techno - Hardgroove",),
+    "Indie Dance": ("Indie Dance / Dark Disco",),
     "Jackin House": ("Jackin' House",),
+    "Melodic House & Techno": ("Melodic House", "Melodic Techno", "Melodic House & Techno / Melodic House",
+                              "Melodic House & Techno / Melodic Techno"),
+    "Minimal - Deep Tech": ("Minimal", "Deep Tech", "Minimal / Deep Tech / Deep Tech", "Minimal-Tech House"),
+    "Minimal House": ("Minimal / Deep Tech / Minimal House",),
     "Progressive House": ("House Progressive",),
     "Schranz": ("Techno-Schranz", "Hard Techno-Schranz"),
-    "Tech House": ("House Tech",),
+    "Tech House": ("House Tech", "House Tech / Latin Tech", "Tech House / Latin Tech", "Latin Tech", "Groovy Minimal Tech House"),
     "Techno": ("#Deep #Industrial #Techno",),
-    "Techno (Peak Time - Driving)": ("Techno (Peak Time - Driving) - Peak Time",),
-    "Techno (Raw - Deep - Hypnotic)": ("Techno ((Raw - Deep - Hypnotic)",),
+    "Techno (Peak Time - Driving)": ("Techno (Peak Time - Driving) - Peak Time", "Driving",
+                                   "Techno (Peak Time / Driving) / Psy-Techno"),
+    "Techno (Raw - Deep - Hypnotic)": ("Techno ((Raw - Deep - Hypnotic)", "Techno (Raw / Deep / Hypnotic) / Dub",
+                                    "Dark Techno", "Hypnotic Techno", "Raw", "Deep - Hypnotic", "Electronica/Deep Techno"),
     "Techno House": ("Электронная Музыка Техно-Хаус",),
-    "UK Garage": (),
+    "Trap - Future Bass": (),
+    "Trance": ("Trance Modern",),
+    "Trance (Main Floor)": ("Trance (Main Floor) / Uplifting Trance",),
+    "Trance (Raw - Deep - Hypnotic)": ("Trance (Raw / Deep / Hypnotic) / Deep Trance",),
+    "UK Garage": ("UK Garage / Bassline",),
 }
 
 # Untagged files: genre from the pack/folder name they came from. Order matters: most specific first.

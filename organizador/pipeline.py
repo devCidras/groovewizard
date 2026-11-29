@@ -31,8 +31,8 @@ from .i18n import t
 from .capas import SiteCovers, repeated
 from .online import Deezer, Discogs, Lookup
 from .regras import FAMILY_OF, FOLDER_NAMES, GENERIC_CYRILLIC_GENRES, NO_GENRE, OTHER
-from .tags import (JUNK_TAG_SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_sites, fix_tags, genre_from_folder, is_audio,
-                   normalize_genre, pack_file_name, raw_genre, read_info, remove_cover, restore, search_terms, clean_file_name,
+from .tags import (JUNK_TAG_SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_file_name, clean_sites, fix_tags, genre_from_folder,
+                   is_ambiguous_genre_tag, is_audio, normalize_genre, pack_file_name, raw_genre, read_info, remove_cover, restore, search_terms,
                    set_cover, snapshot, snapshot_matches, track_key, version_label, cover_digest, pictures,
                    picture_records, put_back_cover, shared_read_opener)
 
@@ -1461,7 +1461,7 @@ class Organizer:
         if top in (self.names[NO_GENRE], self.names[OTHER]):
             if JUNK_TAG_SPAM.search(raw):
                 return "", "genre_spam_cleared"
-            if " ".join(raw.split()).title() in GENERIC_CYRILLIC_GENRES:
+            if is_ambiguous_genre_tag(raw) or " ".join(raw.split()).title() in GENERIC_CYRILLIC_GENRES:
                 return "", "genre_tag_fixed"
             if top == self.names[OTHER] and LIST_SEP.search(raw):
                 return LIST_SEP.split(raw)[0].strip(), "genre_tag_fixed"

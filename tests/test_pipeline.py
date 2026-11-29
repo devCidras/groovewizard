@@ -59,7 +59,7 @@ def test_rules():
     assert normalize_genre("Custom Genre - Custom Style") == "Custom Genre - Custom Style"
     assert normalize_genre("Custom/Style") == "Custom-Style"
     assert normalize_genre("Techno (Hypnotic / Ambient)") == "Techno (Hypnotic - Ambient)"
-    assert normalize_genre("Organic House - Downtempo") == "House"
+    assert normalize_genre("Organic House - Downtempo") is None
     assert genre_from_folder("track.wav", "Best New Trance (Main Floor)") == "Trance"
     assert genre_from_folder("track.wav", "Best New Techno (Raw / Deep / Hypnotic)") == "Techno (Raw - Deep - Hypnotic)"
     for separator in ("/", " /", "/ ", "\\", " – ", "—", "- ", " -"):
@@ -85,6 +85,19 @@ def test_rules():
     assert normalize_genre("Techno-Schranz") == "Hard Techno"
     assert canonical_genre_tag("Techno ((Raw / Deep / Hypnotic)") == "Techno (Raw - Deep - Hypnotic)"
     assert canonical_genre_tag("Hard Techno | Schranz") is None
+    assert canonical_genre_tag("Electro (Classic / Detroit / Modern) | ELECTRO") == "Electro"
+    assert canonical_genre_tag("UK Garage / Bassline") == "UK Garage"
+    assert canonical_genre_tag("Trance (Main Floor) / Uplifting Trance") == "Trance (Main Floor)"
+    assert canonical_genre_tag("Electro House") == "Electro House"
+    assert canonical_genre_tag("Deep Tech") == "Minimal - Deep Tech"
+    assert canonical_genre_tag("Minimal House") == "Minimal House"
+    assert canonical_genre_tag("Melodic House") == "Melodic House & Techno"
+    for mixed in ("Electro Techno/House", "Electro | Techno/House", "Electro/Techno/House/Dance",
+                  "Electro Techno-House Rock Hard Rock", "Dance - House", "Dance / Electronic", "EDM",
+                  "Afro / Latin", "Organic House / Downtempo", "Tech", "Tribal"):
+        assert canonical_genre_tag(mixed) is None
+        assert normalize_genre(mixed) is None
+    assert normalize_genre("Techno/House") == "Techno House"
     assert strip_sites("Rockin' (Extended Mix) - www.djsoundtop.com") == "Rockin' (Extended Mix)"
     assert strip_sites("djsoundtop.com") == ""
     assert strip_sites("Crazy (Extended Mix) [4DJsonline.com]") == "Crazy (Extended Mix)"
@@ -520,7 +533,7 @@ def test_only_new():
     rep, errs = pl.Organizer(opts).run()
     assert not errs, errs
     assert os.path.exists(old) and os.path.exists(dup_old)  # old tracks: not moved, not removed as duplicates
-    assert raw_genre(os.path.join(peak_time, "B - New.wav")) == compound_genre
+    assert raw_genre(os.path.join(peak_time, "B - New.wav")) == "Techno (Peak Time - Driving)"
     assert os.path.exists(os.path.join(root, "House", "House", "C - Same (Extended Mix).wav"))
     assert not os.path.exists(new)
 
@@ -555,11 +568,10 @@ def test_compound_genres_in_packs():
         direct_destination = os.path.join(target, os.path.basename(new))
         pack_destination = os.path.join(target, os.path.basename(pack_track))
         trance_destination = os.path.join(trance, os.path.basename(untagged))
-        assert preview.plan == [("move", new, direct_destination)]
+        assert preview.plan == [("move", new, direct_destination), ("tags", new, "Tech House")]
         _, errors = pl.Organizer(opts).run(expect=preview.snapshot)
         assert not errors, errors
-        assert raw_genre(direct_destination) == direct_tag
-        assert raw_genre(pack_destination) == pack_tag
+        assert raw_genre(direct_destination) == raw_genre(pack_destination) == "Tech House"
         assert raw_genre(trance_destination) == "Trance"
         assert raw_genre(old) == "Tech House" and raw_genre(edit) == direct_tag
 
@@ -568,6 +580,7 @@ def test_compound_genres_in_packs():
         _, errors = pl.undo_last(root)
         assert not errors, errors
         assert os.path.exists(new) and os.path.exists(archive) and os.path.exists(trance_archive)
+        assert raw_genre(new) == direct_tag
         assert not os.path.exists(direct_destination) and not os.path.exists(pack_destination)
         assert not os.path.exists(trance_destination)
 
@@ -886,7 +899,7 @@ def test_undo_mp3_id3v1():
     from PySide6.QtCore import QBuffer, QIODevice
     from PySide6.QtGui import QImage
     from mutagen.id3 import ID3
-    from organizador.tags import (_pack_snapshot, _snapshot_data, cover_digest, picture_records, put_back_cover,
+    from organizador.tags import (_pack_snapshot, _snapshot_data, cover_digest, fix_tags, picture_records, put_back_cover,
                                   remove_cover, set_cover, snapshot, snapshot_matches)
 
     root = Path(TMP, "id3v1")
@@ -916,6 +929,11 @@ def test_undo_mp3_id3v1():
     assert track.read_bytes().endswith(audio + trailer)
     assert remove_cover(track, cover_digest(cover)) and track.read_bytes().endswith(audio + trailer)
     put_back_cover(track, record)
+    assert track.read_bytes().endswith(audio + trailer)
+
+    fix_tags(track, genre="Dance")
+    assert raw_genre(track) == "Dance" and track.read_bytes().endswith(audio + trailer[:-1] + b"\x03")
+    fix_tags(track, genre="Techno")
     assert track.read_bytes().endswith(audio + trailer)
 
     opts = pl.Options(root=str(root), online=False, bpm_folders=False, dedupe=False)
@@ -2056,6 +2074,9 @@ def test_dj_tools():
 
 def test_genre_spelling_preview_and_undo():
     root = os.path.join(TMP, "genre-spelling")
+    electro = make(os.path.join(root, "Dance & Mainstage", "Electro", "Electro.wav"),
+                   genre="Electro (Classic / Detroit / Modern)")
+    ambiguous = make(os.path.join(root, "Sem Genero", "Mixed.wav"), genre="Electro | Techno/House")
     hard_groove = make(os.path.join(root, "Techno", "Hard Groove", "Groove.wav"), genre="Hardgroove")
     peak_time = make(os.path.join(root, "Techno", "Techno (Peak Time - Driving)", "Peak.wav"),
                      genre="Techno (Peak Time / Driving)")
@@ -2068,7 +2089,8 @@ def test_genre_spelling_preview_and_undo():
     opts = pl.Options(root=root, extract=False, dedupe=False, online=False, bpm_folders=False, clean_sites=False)
     expected = {("tags", hard_groove, "Hard Groove"), ("tags", peak_time, "Techno (Peak Time - Driving)"),
                 ("tags", uk_garage, "UK Garage"), ("tags", schranz_variant, "Schranz"),
-                ("tags", generic_dance, ""), ("tags", generic_electronic, "")}
+                ("tags", electro, "Electro"), ("tags", generic_dance, ""), ("tags", generic_electronic, ""),
+                ("tags", ambiguous, "")}
     org = pl.Organizer(opts)
     assert org.preview()["tags_pending"] == len(expected)
     assert set(org.plan) == expected
@@ -2083,6 +2105,8 @@ def test_genre_spelling_preview_and_undo():
     assert raw_genre(hard_groove) == "Hardgroove"
     assert raw_genre(peak_time) == "Techno (Peak Time / Driving)"
     assert raw_genre(uk_garage) == "Uk Garage"
+    assert raw_genre(electro) == "Electro (Classic / Detroit / Modern)"
+    assert raw_genre(ambiguous) == "Electro | Techno/House"
     assert raw_genre(schranz_variant) == "Hard Techno-Schranz"
     assert raw_genre(generic_dance) == "Танцевальная музыка"
     assert raw_genre(generic_electronic) == "Электронная Музыка"
