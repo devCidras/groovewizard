@@ -30,7 +30,7 @@ Called <i>Cratekeeper</i> up to 1.1.0; updating keeps settings, keys and history
 | Separador | O que encontras |
 |---|---|
 | **Atividade** | Configuração atual, progresso de cada passo e resumo da operação. |
-| **Opções** | Passos de organização, tratamento das faixas antigas e **Desligar o PC no fim**. Se ativares esta opção, uma organização concluída sem erros inicia uma contagem de 60 segundos que podes cancelar. |
+| **Opções** | Passos de organização, tratamento das faixas antigas e **Desligar o PC no fim**. Se ativares esta opção, no fim da organização começa uma contagem de 60 segundos que podes cancelar. Se houver avisos (por exemplo, uma faixa que não deu para ler), o PC desliga-se na mesma e os avisos ficam guardados num ficheiro, que a app indica. Se cancelares a organização ou ela parar com um erro, o PC não se desliga. |
 | **Fontes online** | Chaves opcionais de [Discogs](https://www.discogs.com/settings/developers) e [Last.fm](https://www.last.fm/api/account/create). **Verificar** testa a chave e **Limpar** remove-a. |
 | **Ferramentas** | Pastas protegidas, relatório, histórico para desfazer e quarentena. |
 | **Biblioteca DJ** | Caixa **Por rever**, importação de playlists do rekordbox, **Histórico por música** e **Preparar um set**. |

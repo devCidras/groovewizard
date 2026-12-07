@@ -17,7 +17,7 @@ from . import __version__, config, termos
 from .capas import SiteCovers
 from .i18n import LANGS, lang, report_label, set_lang, system_lang, t
 from .pipeline import (APP_DIR, MARKED_COVERS, Busy, Cancelled, Options, Organizer, library_lock, library_report, list_runs,
-                       has_completed_full_run, protectable, purge_quarantine, too_broad, undo_until)
+                       data_dir_for, has_completed_full_run, protectable, purge_quarantine, too_broad, undo_until)
 from .theme import C, QSS, RecordSleeve
 
 # (Options field, pipeline step ids shown on that row). "_organize" always runs.
@@ -1062,18 +1062,29 @@ class Window(QMainWindow):
             self.shutdown_toggle.setChecked(False)
 
     def _maybe_shutdown(self, kind, errs=()):
-        """After an Organize run that finished (never after an error or a cancel): 60 s to change your mind."""
-        if kind != "run" or errs or not self.shutdown_toggle.isChecked():
+        """After an Organize run that finished (never after a cancel or a crash): 60 s to change your mind.
+        Warnings (a file it couldn't read, a site that didn't answer) don't stop it: a big library almost always has
+        some, so they are saved to a file first, because the screen is gone after the shutdown."""
+        if kind != "run" or not self.shutdown_toggle.isChecked():
             return
         self.shutdown_toggle.setChecked(False)
+        note = ""
+        if errs:
+            path = os.path.join(data_dir_for(self.folder.text()), "avisos.txt")
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(errs) + "\n")
+                note = "\n\n" + t("shut.warnings", n=len(errs), path=path)
+            except OSError:
+                pass  # no file: the warnings are still in the log on screen
         shutdown_pc(60)
-        box = QMessageBox(QMessageBox.Warning, t("shut.toggle"), t("shut.countdown", s=60), parent=self)
+        box = QMessageBox(QMessageBox.Warning, t("shut.toggle"), t("shut.countdown", s=60) + note, parent=self)
         cancel = box.addButton(t("shut.cancel"), QMessageBox.RejectRole)
         self._shutdown_left = 60
 
         def tick():
             self._shutdown_left -= 1
-            box.setText(t("shut.countdown", s=max(self._shutdown_left, 0)))
+            box.setText(t("shut.countdown", s=max(self._shutdown_left, 0)) + note)
 
         timer = QTimer(box, interval=1000)
         timer.timeout.connect(tick)

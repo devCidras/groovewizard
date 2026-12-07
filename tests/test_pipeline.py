@@ -1722,11 +1722,18 @@ def test_audit_7z_update_and_dialogs():
     history = HistoryDialog([("20260101-000000-x", {"mover": 1})])
     undo = next(b for b in history.findChildren(QPushButton) if b.text() == pl.t("history.undo"))
     assert undo.isDefault()
-    called = []
-    fake = type("W", (), {"shutdown_toggle": type("T", (), {"isChecked": lambda self: True})()})()
-    with patch.object(gui, "shutdown_pc", side_effect=lambda n: called.append(n)):
-        gui.Window._maybe_shutdown(fake, "run", ["error"])
-    assert not called
+    called, shown = [], []
+    toggle = type("T", (), {"isChecked": lambda self: True, "setChecked": lambda self, v: None})()
+    folder = os.path.join(TMP, "shut-lib")
+    from PySide6.QtWidgets import QWidget
+    fake = QWidget()  # the countdown box needs a real parent window
+    fake.shutdown_toggle, fake.folder = toggle, type("F", (), {"text": lambda self: folder})()
+    with patch.object(gui, "shutdown_pc", side_effect=lambda n: called.append(n)),             patch.object(gui.QMessageBox, "exec", lambda box: shown.append(box.text())):
+        gui.Window._maybe_shutdown(fake, "preview", ["x"])  # only a real Organize run shuts down
+        assert not called
+        gui.Window._maybe_shutdown(fake, "run", ["A.mp3: unreadable"])  # warnings don't stop it, they are saved
+    saved = os.path.join(pl.data_dir_for(folder), "avisos.txt")
+    assert called == [60] and saved in shown[0] and "A.mp3: unreadable" in open(saved, encoding="utf-8").read()
     window = gui.Window()
     window._plan = [("move", os.path.join(TMP, "a.wav"), os.path.join(TMP, "b.wav"))]
     window.log.setPlainText("kept log")

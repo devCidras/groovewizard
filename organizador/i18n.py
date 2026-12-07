@@ -252,6 +252,7 @@ S = {
     "shut.tip": {"pt": 'Quando o Organizar terminar, o Windows desliga-se (fecha as outras apps sem perguntar). 60 s para cancelar.', "en": 'When Organize finishes, Windows shuts down (other apps are closed without asking). 60 s to cancel.'},
     "shut.confirm": {"pt": 'No fim da organização o PC desliga-se e fecha as outras apps sem perguntar — trabalho não guardado nelas perde-se.\n\nAtivar?', "en": 'When the run ends the PC shuts down and closes other apps without asking — unsaved work in them is lost.\n\nTurn on?'},
     "shut.countdown": {"pt": 'Organização terminada. O PC desliga-se em {s} s.', "en": 'Done. The PC shuts down in {s} s.'},
+    "shut.warnings": {"pt": "Houve {n} avisos (por exemplo, uma faixa que não deu para ler). Ficaram guardados em:\n{path}", "en": "There were {n} warnings (for example, a track that couldn't be read). They are saved in:\n{path}"},
     "shut.cancel": {"pt": 'Cancelar e não desligar', "en": 'Cancel, keep it on'},
     "shut.cancelled": {"pt": 'Encerramento do PC cancelado.', "en": 'PC shutdown cancelled.'},
     "shut.windows_msg": {"pt": 'GrooveWizard: organização terminada, o PC vai desligar.', "en": 'GrooveWizard: done, the PC will shut down.'},
