@@ -6,7 +6,7 @@ import traceback
 from collections import Counter
 from dataclasses import asdict, replace
 
-from PySide6.QtCore import QObject, QPointF, QPropertyAnimation, QRectF, Qt, QThread, QTimer, Signal, Property
+from PySide6.QtCore import QObject, QPointF, QPropertyAnimation, QRectF, Qt, QThread, QTimer, QUrl, Signal, Property
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu,
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, Q
 from . import __version__, config, termos
 from .capas import SiteCovers
 from .i18n import LANGS, lang, report_label, set_lang, system_lang, t
-from .pipeline import (APP_DIR, MARKED_COVERS, Busy, Cancelled, Options, Organizer, library_lock, library_report, list_runs,
+from .pipeline import (APP_DIR, MARKED_COVERS, Busy, Cancelled, Options, Organizer, StalePlan, library_lock, library_report, list_runs,
                        data_dir_for, has_completed_full_run, protectable, purge_quarantine, too_broad, undo_until)
 from .theme import C, QSS, RecordSleeve
 
@@ -192,6 +192,7 @@ class Worker(QObject):
     progress = Signal(str, int, int, str)
     finished = Signal(str, object, object)  # kind, report, errors
     failed = Signal(str, bool)  # message, operation actually cancelled
+    stale_plan = Signal()
     ask = Signal(object, object, str)  # worker, [(path, new name)], "new"/"sites" -> answered via worker.answer()
 
     def __init__(self, kind, opts, keys, cancel, extra=None):
@@ -248,6 +249,9 @@ class Worker(QObject):
         except Cancelled:
             message = {"run": "msg.cancelled", "undo": "msg.undo_cancelled"}.get(self.kind, "status.cancelled")
             self.failed.emit(t(message), True)
+        except StalePlan as e:
+            self.stale_plan.emit()
+            self.failed.emit(str(e), False)
         except (Busy, ValueError) as e:  # expected: another window running, bad folder
             self.failed.emit(str(e), False)
         except Exception:
@@ -282,6 +286,8 @@ class Window(QMainWindow):
         self._update_found.connect(self._show_update)
         self._update_progress.connect(lambda pct: self.upd_btn.setText(t("upd.downloading", pct=pct)))
         self._update_ready.connect(self._run_installer)
+        self._new_only_timer = QTimer(self, interval=300, singleShot=True)
+        self._new_only_timer.timeout.connect(self._update_new_only_availability)
         self.build()
         QShortcut(QKeySequence("F1"), self, self.show_help)
 
@@ -359,7 +365,7 @@ class Window(QMainWindow):
         self.tabs.currentChanged.connect(self._refresh_overview)
         self._refresh_overview(0)
         self.tabs.setCurrentIndex(tab)
-        self.folder.textChanged.connect(self._update_new_only_availability)
+        self.folder.textChanged.connect(lambda: self._new_only_timer.start())
         self._update_new_only_availability()
         self.setCentralWidget(root)
         self._fit_columns()
@@ -689,7 +695,7 @@ class Window(QMainWindow):
     def _start_update(self):
         info = self._update_info
         if not (info.get("installer") and info.get("sha256")):  # nothing to verify it with: let the user download it
-            QDesktopServices.openUrl(info["page"])
+            QDesktopServices.openUrl(QUrl(info["page"]))
             return
         if self.thread and self.thread.isRunning():
             QMessageBox.information(self, t("app.title"), t("upd.busy"))
@@ -714,17 +720,24 @@ class Window(QMainWindow):
         self._updating = False
         self.busy(False)
         if not path:
-            self.upd_btn.setEnabled(True)
-            self.upd_btn.setText(t("upd.install"))
-            QMessageBox.warning(self, t("app.title"), t("upd.failed"))
-            QDesktopServices.openUrl(self._update_info["page"])
+            self._update_fallback("upd.failed")
             return
         if self.thread and self.thread.isRunning():  # cannot happen (buttons were off), but never quit mid-run
             QMessageBox.information(self, t("app.title"), t("upd.busy"))
             return
         self.current()  # keep settings
-        os.startfile(path)  # the installer replaces this version; the app closes so its files are free
+        try:
+            os.startfile(path)
+        except OSError:
+            self._update_fallback("upd.launch_failed")
+            return
         QApplication.quit()
+
+    def _update_fallback(self, message):
+        self.upd_btn.setEnabled(True)
+        self.upd_btn.setText(t("upd.install"))
+        QMessageBox.warning(self, t("app.title"), t(message))
+        QDesktopServices.openUrl(QUrl(self._update_info["page"]))
 
     def check_key(self, service, edit):
         """Asks the service in the background; the window never freezes on a slow network."""
@@ -811,6 +824,7 @@ class Window(QMainWindow):
         self.btn_old_scope.setAccessibleName(self.btn_old_scope.text())
 
     def _update_new_only_availability(self):
+        self._new_only_timer.stop()
         available = has_completed_full_run(self.folder.text().strip())
         self.toggles["only_new"].setEnabled(available and not (self.thread and self.thread.isRunning()))
         self.new_only_hint.setVisible(not available)
@@ -926,6 +940,7 @@ class Window(QMainWindow):
         self.worker.progress.connect(self.on_progress)
         self.worker.finished.connect(self.on_finished)
         self.worker.failed.connect(self.on_failed)
+        self.worker.stale_plan.connect(self._show_stale_plan)
         self.worker.ask.connect(self.ask_rename)
         for sig in (self.worker.finished, self.worker.failed):
             sig.connect(self.thread.quit)
@@ -1002,25 +1017,20 @@ class Window(QMainWindow):
         from .janelas import PlanDialog
         opts, keys = self.current()
         if asdict(opts) != self._plan_opts:  # folder or options changed since the Preview: the list is not for these
-            self._clear_plan()
-            QMessageBox.information(self, t("plan.title"), t("plan.stale"))
+            self._show_stale_plan()
             return
         d = PlanDialog(self._plan, opts.root, self, details=self._dup_details)
         result = d.exec()
         d.deleteLater()
         if result != PlanDialog.Accepted:
             return
-        try:
-            same = Organizer(opts).library_snapshot() == self._plan_snapshot
-        except (OSError, ValueError):
-            same = False
-        if not same:  # tracks or packs added, moved, renamed or changed since the Preview: the list no longer holds
-            self._clear_plan()
-            QMessageBox.information(self, t("plan.title"), t("plan.stale"))
-            return
         self.start("duplicates" if d.quarantine_only else "run", opts, keys,
                    {"skip": [] if d.quarantine_only else d.skipped(), "snapshot": self._plan_snapshot,
                     "reviewed_duplicates": d.reviewed_duplicates(), "keeper_choices": d.keeper_choices})
+
+    def _show_stale_plan(self):
+        self._clear_plan()
+        QMessageBox.information(self, t("plan.title"), t("plan.stale"))
 
     def do_cancel(self):
         self.cancel.set()
@@ -1077,7 +1087,9 @@ class Window(QMainWindow):
                 note = "\n\n" + t("shut.warnings", n=len(errs), path=path)
             except OSError:
                 pass  # no file: the warnings are still in the log on screen
-        shutdown_pc(60)
+        if not shutdown_pc(60):
+            QMessageBox.warning(self, t("shut.toggle"), t("shut.failed") + note)
+            return
         box = QMessageBox(QMessageBox.Warning, t("shut.toggle"), t("shut.countdown", s=60) + note, parent=self)
         cancel = box.addButton(t("shut.cancel"), QMessageBox.RejectRole)
         self._shutdown_left = 60
@@ -1209,8 +1221,16 @@ def _excepthook(kind, value, tb):
 def shutdown_pc(seconds):
     """Windows shuts down in `seconds`, forcing other apps closed (/f) so nothing blocks it overnight."""
     import subprocess
-    subprocess.run(["shutdown", "/s", "/f", "/t", str(seconds), "/c", t("shut.windows_msg")],
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    command = ["shutdown", "/s", "/f", "/t", str(seconds), "/c", t("shut.windows_msg")]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        result = subprocess.run(command, creationflags=flags)
+        if result.returncode == 1190:  # Windows already has a shutdown scheduled
+            cancel_shutdown()
+            result = subprocess.run(command, creationflags=flags)
+        return result.returncode == 0
+    except OSError:
+        return False
 
 
 def cancel_shutdown():

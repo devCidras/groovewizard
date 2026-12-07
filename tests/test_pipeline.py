@@ -419,6 +419,53 @@ def test_duplicate_content_check():
     assert os.path.isfile(edit) and os.path.isfile(original) and not os.path.exists(identical)
 
 
+def test_duplicate_mp3_tags_only():
+    """Two packs, same MP3, only the tags differ (one has a site): the copy left in _entrada goes, the one in
+    its genre folder stays even with smaller tags; a different recording with the same name is only reviewed."""
+    from mutagen.id3 import COMM, ID3
+
+    def mp3(path, genre, comment="", noise=False):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        frame = b"\xff\xfb\x90\x64" + b"\0" * 413  # MPEG-1 Layer III, 128 kbps, 44.1 kHz: 417 bytes
+        with open(path, "wb") as f:
+            f.write(frame * (399 if noise else 400))  # noise: one frame less, so other audio and a smaller file
+        tags = ID3()
+        tags.add(TPE1(encoding=3, text=["Artist"]))
+        tags.add(TIT2(encoding=3, text=["Tune (Extended Mix)"]))
+        tags.add(TCON(encoding=3, text=[genre]))
+        if comment:
+            tags.add(COMM(encoding=3, lang="eng", desc="", text=[comment]))
+        tags.save(path)
+        return path
+
+    root = os.path.join(TMP, "duplicate-mp3-tags")
+    name = "Artist - Tune (Extended Mix).mp3"
+    placed = mp3(os.path.join(root, "Tech House", name), "Tech House")
+    inbox = mp3(os.path.join(root, pl.INBOX, "pack", name), "Tech House", "https://djsoundtop.com " * 20)
+    other = mp3(os.path.join(root, "Tech House", "Other", name), "Tech House", noise=True)
+    assert os.path.getsize(inbox) > os.path.getsize(placed)  # bigger tags would win on size alone
+    opts = pl.Options(root=root, extract=False, online=False, bpm_folders=False, write_tags=False,
+                      clean_sites=False, families=False)
+    org = pl.Organizer(opts)
+    org.preview()
+    assert org.dup_best == {inbox: placed, other: placed}  # the list proposes what Organize does
+    assert org.dup_details[inbox].identical(org.dup_details[placed])
+    assert not org.dup_details[other].identical(org.dup_details[placed])
+    run = pl.Organizer(opts)
+    rep, errors = run.run()
+    assert rep["dups_trashed"] == rep["dups_review"] == 1, (rep, errors)
+    assert os.path.isfile(placed) and os.path.isfile(other) and not os.path.exists(inbox)
+    numbered = "Artist - Tune (Extended Mix) (2).mp3"
+    assert os.path.isfile(os.path.join(run.qdir, "Tech House", numbered))
+    # "TAG" by chance inside the audio is not an ID3v1 tag: those bytes stay in the comparison
+    fake = os.path.join(TMP, "tag-in-audio.mp3")
+    with open(fake, "wb") as f:
+        f.write(b"\xff\xfb\x90\x64" + b"\0" * 413 + b"TAG" + bytes(range(1, 126)))
+    assert pl.mp3_audio_range(fake) == (0, os.path.getsize(fake))
+    loose = os.path.join(root, name)  # loose at the top of the library: not in a genre folder
+    assert not run._placed(loose) and run._placed(placed)
+
+
 def test_update_versions():
     from organizador import atualizacoes as a
     assert a.newer("v1.0.10", "1.0.9") and a.newer("2.0.0", "1.9.9")
@@ -1307,7 +1354,7 @@ def test_site_covers():
     finally:
         pl.Deezer, pl.Discogs = real
         os.remove(pl.MARKED_COVERS)
-    # a timeout / bad request is 'could not ask', only 404 is 'nothing there'
+    # A bad item is cached as empty. A forbidden request still disables the source.
     import urllib.error
     import urllib.request
     from organizador import online
@@ -1317,7 +1364,7 @@ def test_site_covers():
         raise urllib.error.HTTPError("u", code[0], "", {}, None)
     urllib.request.urlopen = fail
     try:
-        for code[0], answer in ((400, None), (403, None), (404, "")):
+        for code[0], answer in ((400, ""), (403, None), (404, "")):
             dz = online.Deezer(os.path.join(TMP, f"http-{code[0]}"))
             os.makedirs(dz.path.rsplit(os.sep, 1)[0], exist_ok=True)
             assert dz.cover("A", f"T{code[0]}") == answer, code
@@ -1728,7 +1775,8 @@ def test_audit_7z_update_and_dialogs():
     from PySide6.QtWidgets import QWidget
     fake = QWidget()  # the countdown box needs a real parent window
     fake.shutdown_toggle, fake.folder = toggle, type("F", (), {"text": lambda self: folder})()
-    with patch.object(gui, "shutdown_pc", side_effect=lambda n: called.append(n)),             patch.object(gui.QMessageBox, "exec", lambda box: shown.append(box.text())):
+    with patch.object(gui, "shutdown_pc", side_effect=lambda n: called.append(n) or True), \
+         patch.object(gui.QMessageBox, "exec", lambda box: shown.append(box.text())):
         gui.Window._maybe_shutdown(fake, "preview", ["x"])  # only a real Organize run shuts down
         assert not called
         gui.Window._maybe_shutdown(fake, "run", ["A.mp3: unreadable"])  # warnings don't stop it, they are saved
@@ -1752,13 +1800,16 @@ def test_audit_7z_update_and_dialogs():
     window.scope_options["write_tags_all"] = True
     assert window.current()[0].write_tags_all
     window.folder.setText(os.path.join(TMP, "gui-other-library"))
+    window._update_new_only_availability()
     assert not window.toggles["only_new"].isEnabled() and window.toggles["only_new"].isChecked()
     window.folder.setText(fresh_root)
+    window._update_new_only_availability()
     assert window.toggles["only_new"].isEnabled() and window.toggles["only_new"].isChecked()
     plan.close(), history.close(), window.close()
 
 
 def test_gui_preview_state():
+    import threading
     from unittest.mock import patch
     from PySide6.QtCore import QEventLoop, QTimer, Qt
     from PySide6.QtWidgets import QApplication, QMessageBox
@@ -1797,9 +1848,23 @@ def test_gui_preview_state():
     assert window.btn_plan.isHidden()
 
     preview()
-    make(os.path.join(root, "_entrada", "Late.wav"), 1, "B", "Late", "House")
-    with patch.object(PlanDialog, "exec", return_value=PlanDialog.Accepted), patch.object(QMessageBox, "information"):
+    late = make(os.path.join(root, "_entrada", "Late.wav"), 1, "B", "Late", "House")
+    snapshot = gui.Organizer.library_snapshot
+    checked_on = []
+
+    def check_snapshot(org):
+        checked_on.append(threading.get_ident())
+        return snapshot(org)
+
+    with patch.object(PlanDialog, "exec", return_value=PlanDialog.Accepted), \
+         patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+         patch.object(QMessageBox, "information") as info, \
+         patch.object(gui.Organizer, "library_snapshot", check_snapshot):
         window.show_plan()
+        wait_for_worker()
+        info.assert_called_once_with(window, gui.t("plan.title"), gui.t("plan.stale"))
+    assert len(checked_on) == 1 and checked_on[0] != threading.get_ident()
+    assert os.path.isfile(late) and len(os.listdir(os.path.join(root, "_entrada"))) == 2
     window.build()
     assert window.btn_plan.isHidden() and window.thread is None
 
@@ -2119,6 +2184,290 @@ def test_genre_spelling_preview_and_undo():
     assert raw_genre(generic_electronic) == "Электронная Музыка"
 
 
+def test_inbox_name_conflicts_preview_and_undo():
+    root = os.path.join(TMP, "inbox-conflicts")
+    target = make(os.path.join(root, "Techno", "Artist - Intro.wav"), 1, genre="Techno")
+    occupied = make(os.path.join(root, "Techno", "ARTIST - INTRO (2).wav"), 3, genre="Techno")
+    same = os.path.join(root, pl.INBOX, "Pack A", "Artist - Intro.wav")
+    os.makedirs(os.path.dirname(same))
+    shutil.copyfile(target, same)  # filename is the only artist/title for this duplicate
+    different = make(os.path.join(root, pl.INBOX, "Pack B", "Artist - Intro.wav"), 2, "B", "Other", "Techno")
+    opts = pl.Options(root=root, families=False, extract=False, online=False, bpm_folders=False,
+                      clean_sites=False, write_tags=False)
+    preview = pl.Organizer(opts)
+    rep = preview.preview()
+    assert not rep["name_conflicts"] and rep["to_move|Techno"] == 2
+    moves = {p: dst for kind, p, dst in preview.plan if kind == "move"}
+    assert {os.path.basename(p) for p in moves.values()} == {"Artist - Intro (3).wav", "Artist - Intro (4).wav"}
+    assert ("dup", same, target) in preview.plan
+    run = pl.Organizer(opts)
+    rep, errs = run.run(expect=preview.snapshot)
+    assert not errs and rep["dups_trashed"] == 1
+    assert os.path.isfile(moves[different]) and not os.path.exists(moves[same])
+    assert os.path.isfile(target) and os.path.isfile(occupied)
+    log = os.path.join(run.data, "execucoes", run.run_id + ".csv")
+    assert {tuple(row[1:3]) for row in pl._read_log_rows(log) if row[0] == "mover"} == set(moves.items())
+    _, errs = pl.undo_last(root)
+    assert not errs and os.path.isfile(same) and os.path.isfile(different)
+    assert not any(os.path.exists(p) for p in moves.values())
+
+    from unittest.mock import patch
+    with patch.object(pl.Organizer, "name_usable", return_value=False):
+        assert run._free_move_target(same, target) is None
+
+
+def test_duplicate_mp3_keeper_quality():
+    from mutagen.id3 import COMM, ID3
+
+    def mp3(path, frame, comment=""):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(frame * 300)
+        tags = ID3()
+        tags.add(TPE1(encoding=3, text=["Artist"]))
+        tags.add(TIT2(encoding=3, text=["Tune"]))
+        tags.add(TCON(encoding=3, text=["Techno"]))
+        if comment:
+            tags.add(COMM(encoding=3, lang="eng", desc="", text=[comment]))
+        tags.save(path)
+        return path
+
+    frame128 = b"\xff\xfb\x90\x00" + b"\0" * 413
+    frame320 = b"\xff\xfb\xe0\x00" + b"\0" * 1040
+    root = os.path.join(TMP, "mp3-keeper-quality")
+    older = mp3(os.path.join(root, "Techno", "Artist - Tune.mp3"), frame128)
+    incoming = os.path.join(root, pl.INBOX, "Artist - Tune.mp3")
+    opts = pl.Options(root=root, families=False, extract=False, online=False, bpm_folders=False,
+                      clean_sites=False, write_tags=False)
+    for frame in (frame320, frame128[:-1] + b"\x01"):
+        mp3(incoming, frame, "extra tags " * 80)
+        preview = pl.Organizer(opts)
+        preview.preview()
+        assert preview.dup_best == {older: incoming}
+        assert not preview.dup_details[older].identical(preview.dup_details[incoming])
+
+
+def test_undo_retried_tag_edit():
+    from unittest.mock import patch
+
+    root = os.path.join(TMP, "undo-retried-edit")
+    path = make(os.path.join(root, "Techno", "Retry.wav"), genre="Tech")
+    opts = pl.Options(root=root)
+    run = pl.Organizer(opts)
+    with patch.object(pl.os, "replace", side_effect=PermissionError("locked")):
+        try:
+            run._edit_tags(path, genre="Techno")
+            assert False, "the first edit unexpectedly succeeded"
+        except PermissionError:
+            pass
+    run._edit_tags(path, genre="Techno")
+    run._log.close()
+    assert raw_genre(path) == "Techno" and pl.list_runs(root)[0][1] == {"tags": 1}
+    assert [entry.status for entry in pl.track_history(opts)] == ["done", "failed"]
+    rep, errs = pl.undo_last(root)
+    assert not errs and rep["undo_tags"] == 1 and raw_genre(path) == "Tech"
+    assert not pl.list_runs(root)
+    assert [entry.status for entry in pl.track_history(opts)] == ["undone", "failed"]
+
+
+def test_genre_spam_and_numbers():
+    for tag in ("djsoundtop.ru", "Djsoundtop.info", "sharing-db.club", "4djsonline.to", "electronicfresh",
+                "example.cc", "Example.Me", "example.io", "example.pl", "13", "(13)"):
+        assert normalize_genre(tag) is None, tag
+    assert normalize_genre("Custom Genre - Custom Style") == "Custom Genre - Custom Style"
+    assert normalize_genre("(13)Pop") == pl.OTHER
+
+
+def test_genre_uses_first_valid_value():
+    assert normalize_genre("https://djsoundtop.com; House") == "House"
+    assert normalize_genre("Electronic; House") == "House"
+    assert normalize_genre("13 | Example.io | Tech House") == "Tech House"
+    assert normalize_genre("House; Techno") == "House"
+    assert normalize_genre("Electronic; example.io") is None
+
+    root = os.path.join(TMP, "genre-first-valid")
+    path = make(os.path.join(root, "Sem Genero", "Valid.wav"), genre="https://djsoundtop.com; House")
+    bad = make(os.path.join(root, "Sem Genero", "Invalid.wav"), genre="Electronic; example.io")
+    opts = pl.Options(root=root, families=False, online=False, extract=False, bpm_folders=False, write_tags=True)
+    preview = pl.Organizer(opts)
+    preview.preview()
+    assert ("tags", path, "House") in preview.plan and ("tags", bad, "") in preview.plan
+    _, errs = pl.Organizer(opts).run(expect=preview.snapshot)
+    assert not errs and raw_genre(os.path.join(root, "House", "Valid.wav")) == "House" and raw_genre(bad) == ""
+
+
+def test_bare_site_edges():
+    from organizador.tags import clean_file_name
+
+    for name in ("Artist - Title - djsoundtop.com", "Artist - Title_djsoundtop.com",
+                 "djsoundtop.com - Artist - Title", "Artist - Title - djsoundtop.ru",
+                 "Artist - Title-sharing-db.club", "Artist - Title example.info"):
+        assert clean_file_name(name + ".mp3") == "Artist - Title.mp3", name
+    assert strip_sites("Title (Original Mix) djsoundtop.com") == "Title (Original Mix)"
+    assert strip_sites("Downloaded from djsoundtop.com") == ""
+    for text in ("Love.me", "Title (Original Mix) Love.me", "Title - Kiss.Me", "Title Toolroom.Club", "Title (Love.me)"):
+        assert strip_sites(text) == text and clean_file_name(text + ".mp3") is None, text
+
+
+def test_clean_sites_preserves_title_and_artist():
+    from organizador.tags import clean_sites, read_info
+
+    root = os.path.join(TMP, "site-text-fields")
+    path = make(os.path.join(root, "Track.wav"), artist="Something.net", title="Title_djsoundtop.com")
+    assert clean_sites(path) == 1
+    info = read_info(path)
+    assert info["title"] == "Title" and info["artist"] == "Something.net"
+    assert strip_sites("djsoundtop.com") == strip_sites("www.something.net") == ""
+    assert strip_sites("(Something.net)") == "(Something.net)"
+
+
+def test_musicbrainz_escapes_search_and_caches_bad_items():
+    import io
+    import urllib.error
+    import urllib.parse
+    from unittest.mock import patch
+    from organizador import online
+
+    mb = online.MusicBrainz(TMP)
+    mb.interval = 0
+    with patch.object(online.urllib.request, "urlopen", side_effect=[
+        urllib.error.HTTPError("u", 400, "", {}, None),
+        io.BytesIO(b'{"artists":[{"name":"Next","score":100,"id":"next"}]}'),
+        io.BytesIO(b'{"genres":[{"name":"techno","count":1}]}'),
+    ]) as query:
+        artist = r'A "Quote" \ Band'
+        assert mb.tags(artist) == mb.tags(artist) == []
+        assert not mb.disabled and query.call_count == 1
+        url = urllib.parse.urlsplit(query.call_args.args[0].full_url)
+        assert urllib.parse.parse_qs(url.query)["query"] == [r'artist:"A \"Quote\" \\ Band"']
+        assert mb.tags("Next") == [("techno", 1)] and query.call_count == 3
+
+
+def test_online_genre_specificity():
+    from organizador.online import folder_for
+
+    assert folder_for("Drum & Bass")[0] == "Drum & Bass"
+    for tag in ("Acid Jazz", "Acid Rock", "Driving Rock", "Disco Polo"):
+        assert folder_for(tag) == (None, None), tag
+    assert folder_for("Acid House")[0] == "House"
+    assert folder_for("Hardcore Techno")[0] == "Techno"
+    assert folder_for("Italo-Disco")[0] == "House"
+
+
+def test_discogs_styles_match_artist():
+    from unittest.mock import patch
+    from organizador.online import Discogs
+
+    source = Discogs(TMP, "test")
+    source.cache["fisher | tune"] = [["House", 10]]  # unfiltered counts from a previous version
+    with patch.object(source, "fetch", return_value={"results": [
+        {"title": "Fisher Price - Tune", "style": ["House"]},
+        {"title": "Various - Tune", "style": ["Trance"]},
+        {"title": "FISHER - Tune", "style": ["Techno"]},
+        {"title": "Fisher & A - Tune", "style": ["Techno"]},
+        {"style": ["Disco"]},
+    ]}) as fetch:
+        assert source.tags("Fisher", "Tune") == source.tags("Fisher", "Tune") == [("Techno", 2)]
+        fetch.assert_called_once()
+
+
+def test_discogs_image_cache_write_failure():
+    import base64
+    import io
+    from unittest.mock import patch
+    from organizador import online
+
+    folder = os.path.join(TMP, "image-write-failure")
+    source = online.Discogs(TMP, "test")
+    source.interval = 0
+    data = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0AAAAABJRU5ErkJggg==")
+    url = "https://i.discogs.com/cover.jpg"
+    with patch.object(online.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(data)):
+        with patch.object(online.tempfile, "NamedTemporaryFile", side_effect=OSError("disk full")) as create:
+            assert source.image(url, folder) is None
+            create.assert_called_once()
+        with patch.object(online.os, "replace", side_effect=OSError("disk full")):
+            assert source.image(url, folder) is None
+            assert not os.listdir(folder)
+        assert source.image(url, folder) == data
+
+
+def test_installer_launch_failure_restores_update_button():
+    from unittest.mock import patch
+    from PySide6.QtWidgets import QApplication
+    from organizador import gui
+
+    app = QApplication.instance() or QApplication([])
+    window = gui.Window()
+    page = "https://example.invalid/release"
+    window._show_update({"version": "2.0", "page": page, "installer": "installer.exe", "sha256": "test"})
+    window._updating = True
+    window.upd_btn.setEnabled(False)
+    window.upd_btn.setText(gui.t("upd.downloading", pct=99))
+    with patch.object(gui.os, "startfile", side_effect=OSError("blocked")), \
+         patch.object(gui.QMessageBox, "warning") as warn, \
+         patch.object(gui.QDesktopServices, "openUrl") as open_page, \
+         patch.object(QApplication, "quit") as quit_app:
+        window._run_installer("installer.exe")
+        warn.assert_called_once_with(window, gui.t("app.title"), gui.t("upd.launch_failed"))
+        assert open_page.call_args.args[0].toString() == page
+        quit_app.assert_not_called()
+    assert not window._updating and window.upd_btn.isEnabled() and window.upd_btn.text() == gui.t("upd.install")
+    window.close()
+
+
+def test_shutdown_retry_and_failure_dialog():
+    import subprocess
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from PySide6.QtWidgets import QApplication
+    from organizador import gui
+
+    app = QApplication.instance() or QApplication([])
+    window = gui.Window()
+    for retry_code in (0, 5, 1190):
+        with patch.object(subprocess, "run", side_effect=[SimpleNamespace(returncode=code)
+                          for code in (1190, 0, retry_code)]) as command:
+            assert gui.shutdown_pc(60) == (retry_code == 0)
+            commands = [call.args[0] for call in command.call_args_list]
+            assert [cmd[1] for cmd in commands] == ["/s", "/a", "/s"] and commands[0] == commands[2]
+    with patch.object(gui.QMessageBox, "question", return_value=gui.QMessageBox.Yes):
+        window.shutdown_toggle.setChecked(True)
+    with patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=5)) as command, \
+         patch.object(gui.QMessageBox, "warning") as warning, patch.object(gui.QMessageBox, "exec") as countdown:
+        window._maybe_shutdown("run")
+        command.assert_called_once()
+        warning.assert_called_once_with(window, gui.t("shut.toggle"), gui.t("shut.failed"))
+        countdown.assert_not_called()
+    assert not window.shutdown_toggle.isChecked()
+    window.close()
+
+
+def test_new_only_folder_check_is_debounced():
+    from unittest.mock import patch
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QApplication
+    from organizador import gui
+
+    app = QApplication.instance() or QApplication([])
+    window = gui.Window()
+    completed = os.path.join(TMP, "debounced-library")
+    loop = QEventLoop()
+    timer = window._new_only_timer
+    assert timer.isSingleShot() and timer.interval() == 300
+    timer.timeout.connect(loop.quit)
+    with patch.object(gui, "has_completed_full_run", return_value=True) as read:
+        for path in (completed + "-a", completed + "-b", completed):
+            window.folder.setText(path)
+            app.processEvents()
+        read.assert_not_called()
+        QTimer.singleShot(2000, loop.quit)
+        loop.exec()
+        read.assert_called_once_with(completed)
+    assert window.toggles["only_new"].isEnabled()
+    window.close()
+
+
 if __name__ == "__main__":
     try:
         test_rules()
@@ -2129,6 +2478,8 @@ if __name__ == "__main__":
         test_duplicate_rules()
         test_reviewed_duplicates()
         test_duplicate_content_check()
+        test_duplicate_mp3_tags_only()
+        test_duplicate_mp3_keeper_quality()
         test_lock()
         test_quarantine_ownership()
         test_full_run_and_undo()
@@ -2139,8 +2490,14 @@ if __name__ == "__main__":
         test_compound_genres_in_packs()
         test_appended_bpm_cleanup()
         test_numbered_copy_cleanup_and_conflicts()
+        test_inbox_name_conflicts_preview_and_undo()
         test_undo_history_and_report()
+        test_undo_retried_tag_edit()
         test_site_names()
+        test_genre_spam_and_numbers()
+        test_genre_uses_first_valid_value()
+        test_bare_site_edges()
+        test_clean_sites_preserves_title_and_artist()
         test_unticked_on_first_run_stay_known()
         test_same_size_new_track()
         test_covers()
@@ -2152,10 +2509,17 @@ if __name__ == "__main__":
         test_site_covers()
         test_bpm()
         test_audit_names_config_and_online()
+        test_musicbrainz_escapes_search_and_caches_bad_items()
+        test_online_genre_specificity()
+        test_discogs_styles_match_artist()
+        test_discogs_image_cache_write_failure()
         test_audit_pipeline_and_undo()
         test_gui_settings()
         test_audit_7z_update_and_dialogs()
         test_gui_preview_state()
+        test_installer_launch_failure_restores_update_button()
+        test_shutdown_retry_and_failure_dialog()
+        test_new_only_folder_check_is_debounced()
         test_cancel_reopen_and_undo()
         test_deep_audit_regressions()
         test_concurrent_move_and_undo_conflicts()

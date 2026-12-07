@@ -25,8 +25,10 @@ GENRE_KEYS = ("TCON", "genre", "GENRE", "\xa9gen")
 _MEDIA_EXT = {AIFF: ".aiff", FLAC: ".flac", MP3: ".mp3", MP4: ".m4a", WAVE: ".wav"}
 _ID3_FRAME_ID = re.compile(rb"[A-Z0-9]{4}")
 
-SPAM = re.compile(r"https?:|www\.|\.com\b|\.net\b|\.org\b", re.I)
-JUNK_TAG_SPAM = SPAM  # a genre tag that is a site
+_SITE_TLDS = r"com|net|org|ru|info|to|cc|me|io|pl|club"
+_SITE_BRANDS = r"djsoundtop|4djsonline|sharing-db|whoplaymusic|electronicfresh|groovytunes"
+_URL_SPAM = re.compile(_SITE_BRANDS, re.I)
+SPAM = re.compile(rf"https?:|www\.|[\w-]+\.(?:{_SITE_TLDS})\b|(?:{_SITE_BRANDS})", re.I)
 LIST_SEP = re.compile(r"[;,|]")
 VERSION = re.compile(r"[\(\[]\s*(extended|original|radio|club)?\s*(mix|edit|version|extended)\s*[\)\]]", re.I)
 # strict mode: only Original/Extended are the same arrangement; Radio Edit / Club Mix stay separate tracks
@@ -185,15 +187,29 @@ def is_ambiguous_genre_tag(raw):
 
 def normalize_genre(raw):
     """'house; tech house' -> 'House'; site spam / generic -> None. Result is a folder name."""
-    if not raw or not raw.strip() or is_ambiguous_genre_tag(raw):
-        return None
-    first = LIST_SEP.split(raw)[0].strip()
+    return genre_tag_choice(raw)[1]
+
+
+def genre_tag_choice(raw):
+    """First usable value and its folder, preserving the original spelling of the value."""
+    if raw and not is_ambiguous_genre_tag(raw):
+        for value in LIST_SEP.split(raw):
+            value = value.strip()
+            folder = _normalize_genre_value(value)
+            if folder:
+                return value, folder
+    return None, None
+
+
+def _normalize_genre_value(first):
     if SPAM.search(first) or is_ambiguous_genre_tag(first):
         return None
     first = re.sub(r"^\(\d+\)", "", first).strip()  # ID3v1 "(13)Pop"
     first = canonical_genre_tag(first) or first
     tag = re.sub(r'[<>:"?*\x00-\x1f]', "", first)
     tag = re.sub(r"\s+", " ", tag).strip(" .").title()
+    if tag.isdecimal():
+        return None
     first = tag.replace("/", "-").replace("\\", "-")
     if first.upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                           *(f"LPT{i}" for i in range(1, 10))}:
@@ -695,7 +711,7 @@ def clean_file_name(path, artist="", bpm=None):
     'Artist - Title.mp3'. Nothing is added or guessed. The number stays when the name starts with the artist from the
     tags (the number is part of the artist: '808 State', '6 Sense'). None when nothing would change."""
     stem, ext = os.path.splitext(os.path.basename(path))
-    cut = _FILE_SITE.sub("", stem)
+    cut = _strip_bare_sites(_FILE_SITE.sub("", stem))
     if cut != stem:
         cut = cut.lstrip(" -|–—:")  # 'www.site.com - 05. Artist': the site's separator goes with it
     m = _TRACK_NUM.match(cut)
@@ -750,30 +766,40 @@ def search_terms(path):
 
 # ---------- download-site spam in text tags ----------
 
-_DOMAIN = r"(?:https?://)?(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ru|info|to|cc|me|io|pl|club)\b/?\S*?"
-# spam = the whole field is a domain, a bracketed domain, a " - domain" suffix, or anything with www./http
-_WHOLE = re.compile(r"\s*[\[(]?\s*(?:(?:https?://|www\.)\S+|[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ru|info)\b/?\S*?)\s*[\])]?\s*", re.I)
-_PIECES = re.compile(r"\s*[\[(]\s*" + _DOMAIN + r"\s*[\])]"
-                     # last of a list of artists: 'Iglesias, Sharing-DB.club' -> 'Iglesias'; only unmistakable sites
-                     # (.com/.net/.org/.ru/.info, or a hyphen in the name): 'Artist, Toolroom.Club' / 'Love.me' stay
-                     r"|\s*,\s*(?:(?:https?://)?(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ru|info)"
-                     r"|(?:www\.)?[\w]+-[\w-]+\.[a-z]{2,10})/?\s*$"
-                     r"|\s*[-|–—]\s*(?:(?:https?://|www\.)\S+|[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ru|info)\b/?\S*)\s*$"
+_HOST_LABEL = r"[^\W_]+(?:-[^\W_]+)*"
+_BRAND_DOMAIN = rf"(?:{_HOST_LABEL}\.)*(?:{_SITE_BRANDS})\.(?:{_SITE_TLDS})"
+_COMMON_DOMAIN = rf"(?:{_HOST_LABEL}\.)+(?:com|net|org|ru|info)"
+_WHOLE = re.compile(rf"\s*[\[(]?\s*(?:(?:https?://|www\.)\S+|"
+                    rf"{_BRAND_DOMAIN}(?:/[^\s)\]]*)?|(?:{_SITE_BRANDS}))\s*[\])]?\s*", re.I)
+_BARE_BRAND_END = re.compile(rf"(?:^\s*downloaded from\s+|[\s,_|–—-]+){_BRAND_DOMAIN}(?:/\S*)?\s*$", re.I)
+_BARE_DOMAIN_EDGE = re.compile(
+    rf"^\s*(?:{_BRAND_DOMAIN}|{_COMMON_DOMAIN})[\s_|–—-]+"
+    rf"|(?:^\s*downloaded from\s+|[\s,_|–—]+(?:-\s*)?|-(?=[^\W_]+\.))"
+    rf"{_COMMON_DOMAIN}(?:/\S*)?\s*$", re.I)
+_PIECES = re.compile(rf"\s*[\[(]\s*(?:(?:https?://|www\.)[^\s)\]]+|"
+                     rf"(?:{_BRAND_DOMAIN}|{_COMMON_DOMAIN})(?:/[^\s)\]]*)?)\s*[\])]"
+                     r"|\s*[-|–—]\s*(?:https?://|www\.)\S+\s*$"
                      r"|\s*(?:https?://|www\.)\S+", re.I)
 _ID3_TEXT = {"TALB", "TIT2", "TPE1", "TPE2", "TPUB", "COMM", "TCOP", "TENC", "TXXX"}
 _ID3_URL = {"WXXX", "WOAS", "WOAF", "WPUB", "WCOM", "WORS"}
-_URL_SPAM = re.compile(r"(?:djsoundtop|4djsonline|sharing-db|whoplaymusic|electronicfresh|groovytunes)", re.I)
 _OTHER_TEXT = {"album", "title", "artist", "albumartist", "label", "organization", "comment", "description",
                "copyright", "encodedby", "encoder", "\xa9alb", "\xa9nam", "\xa9ART", "aART", "\xa9cmt", "cprt", "\xa9too"}
 
 
+def _strip_bare_sites(text):
+    return _BARE_DOMAIN_EDGE.sub("", _BARE_BRAND_END.sub("", text))
+
+
 def strip_sites(text):
-    """'Rockin (Extended Mix) - www.site.com' -> 'Rockin (Extended Mix)'; 'site.com' -> ''; 'Love.me' stays.
+    """Remove download-site markers at the edges of a tag or in brackets.
     A site glued on with a hyphen ('DUMBO-www.site.org') is split off first, so the words before it are kept."""
     text = re.sub(r"(?<=\S)-(?=(?:https?://|www\.))", " - ", text, flags=re.I)
     if _WHOLE.fullmatch(text):
         return ""
     out = _PIECES.sub("", text)
+    if not out.strip():
+        return text  # a standalone name such as "(Something.net)" may be an artist
+    out = _strip_bare_sites(out)
     if out == text:
         return text  # no site: untouched, whatever it looks like ('!!!' is a band)
     out = re.sub(r"\s*[-|–—]\s*[-|–—]\s*", " - ", out)

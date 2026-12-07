@@ -128,7 +128,7 @@ ONLINE_RULES = [
     ("progressive house", "Progressive House"), ("trance", "Trance"),
     ("organic house", "Organic House"), ("indie dance", "Indie Dance"), ("nu disco", "Nu Disco - Disco"),
     ("indie tech", "Indie Tech"), ("breakbeat", "Breaks - Breakbeat - Uk Bass"), ("breaks", "Breaks - Breakbeat - Uk Bass"),
-    ("drum and bass", "Drum & Bass"), ("drum n bass", "Drum & Bass"), ("jungle", "Drum & Bass"),
+    ("drum and bass", "Drum & Bass"), ("drum & bass", "Drum & Bass"), ("drum n bass", "Drum & Bass"), ("jungle", "Drum & Bass"),
     ("downtempo", "Electronica - Downtempo"), ("ambient", "Electronica - Downtempo"),
     ("deep house", "Deep House"), ("bass house", "Bass House"),
     ("uk garage", "Uk Garage"), ("bassline", "Uk Garage"), ("dubstep", "Dubstep"), ("riddim", "Dubstep"),

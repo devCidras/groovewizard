@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import tempfile
 import threading
 import time
 import urllib.error
@@ -55,7 +56,7 @@ def folder_for(tag):
     if not isinstance(tag, str):
         return None, None
     n = tag.lower()
-    if "electronic" in n:
+    if "electronic" in n or re.search(r"\b(?:acid[\s_-]+(?:jazz|rock)|driving[\s_-]+(?:rock|pop)|disco[\s_-]+polo)\b", n):
         return None, None
     for i, (k, g) in enumerate(ONLINE_RULES):
         pat = r"(?<!\w)" + r"[\s_-]+".join(re.escape(x) for x in k.split()) + r"(?!\w)"
@@ -115,11 +116,11 @@ class Cached:
                 return data
             except urllib.error.HTTPError as e:
                 last_error = f"HTTP {e.code}"
-                if e.code == 404:
-                    return {}  # really nothing there
+                if e.code in (400, 404):
+                    return {}  # this item cannot be found
                 if e.code not in (408, 429, 500, 502, 503, 504):
                     self.disabled, self.problem = True, last_error
-                    return None  # bad key or request: not cached as 'no result', asked again next time
+                    return None  # e.g. a bad key: tried again next time
             except (OSError, http.client.HTTPException, ValueError) as e:  # dropped connection, bad data, timeout
                 last_error = str(getattr(e, "reason", e)) or type(e).__name__
         self.disabled, self.problem = True, last_error
@@ -142,7 +143,7 @@ class Discogs(Cached):
         self.h = {"User-Agent": UA, "Authorization": f"Discogs token={token}"}
 
     def tags(self, artist, title):
-        k = f"{artist} | {title}".lower()
+        k = f"styles | {artist} | {title}".lower()  # old cached counts included other artists
         if k in self.cache and not isinstance(self.cache[k], list):
             self.cache.pop(k)
         if k not in self.cache:
@@ -151,10 +152,7 @@ class Discogs(Cached):
             if r is None:
                 return []
             c = {}
-            results = r.get("results", [])
-            for rel in results if isinstance(results, list) else []:
-                if not isinstance(rel, dict):
-                    continue
+            for rel in _artist_releases(artist, r):
                 styles = rel.get("style", [])
                 for s in styles if isinstance(styles, list) else []:
                     if isinstance(s, str):
@@ -177,10 +175,7 @@ class Discogs(Cached):
                 return None  # failed: not cached, tried again next run
             nt = norm(title)
             # 'Artist - Release': only releases by this artist (a Various Artists compilation cover is not the track's)
-            results = r.get("results", [])
-            ok = [x for x in results if isinstance(x, dict) and isinstance(x.get("title"), str)
-                  and " - " in x.get("title", "")
-                  and _same_artist(artist, x["title"].split(" - ", 1)[0])]
+            ok = list(_artist_releases(artist, r))
             ok.sort(key=lambda x: nt not in norm(x.get("title", "")))  # its own single first (stable)
             self.cache[k] = next((x["cover_image"] for x in ok if isinstance(x.get("cover_image"), str)
                                   and x["cover_image"] and "spacer.gif" not in x["cover_image"]), "")
@@ -192,7 +187,6 @@ class Discogs(Cached):
         import re
         if not re.match(r"^https://[\w.-]+\.(discogs\.com|dzcdn\.net|deezer\.com)/", url or ""):
             return None  # only the services' own image servers
-        os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, hashlib.sha1(url.encode()).hexdigest()[:20])
         from .tags import image_type
         try:
@@ -223,11 +217,30 @@ class Discogs(Cached):
             return None
         if len(data) > 5 * 1024 * 1024 or not image_type(data):  # only real JPEG/PNG, never huge files
             return None
-        tmp = path + ".tmp"
-        with open(tmp, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
+        tmp = None
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False) as fh:
+                tmp = fh.name
+                fh.write(data)
+            os.replace(tmp, path)
+        except OSError:
+            if tmp is not None:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            return None
         return data
+
+
+def _artist_releases(artist, response):
+    results = response.get("results", [])
+    for release in results if isinstance(results, list) else []:
+        if isinstance(release, dict) and isinstance(title := release.get("title"), str):
+            release_artist, sep, _ = title.partition(" - ")
+            if sep and _same_artist(artist, release_artist):
+                yield release
 
 
 def _same_artist(ours, theirs):
@@ -318,8 +331,9 @@ class MusicBrainz(Cached):
         if k in self.cache and not isinstance(self.cache[k], list):
             self.cache.pop(k)
         if k not in self.cache:
+            escaped = artist.replace("\\", "\\\\").replace('"', '\\"')
             r = self.fetch("https://musicbrainz.org/ws/2/artist/?fmt=json&limit=5&query="
-                           + urllib.parse.quote(f'artist:"{artist}"'), self.h)
+                           + urllib.parse.quote(f'artist:"{escaped}"'), self.h)
             if r is None:
                 return []
             artists = r.get("artists", [])

@@ -31,7 +31,7 @@ from .i18n import t
 from .capas import SiteCovers, repeated
 from .online import Deezer, Discogs, Lookup
 from .regras import FAMILY_OF, FOLDER_NAMES, GENERIC_CYRILLIC_GENRES, NO_GENRE, OTHER
-from .tags import (JUNK_TAG_SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_file_name, clean_sites, fix_tags, genre_from_folder,
+from .tags import (SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_file_name, clean_sites, fix_tags, genre_from_folder, genre_tag_choice,
                    is_ambiguous_genre_tag, is_audio, normalize_genre, pack_file_name, raw_genre, read_info, remove_cover, restore, search_terms,
                    set_cover, snapshot, snapshot_matches, track_key, version_label, cover_digest, pictures,
                    picture_records, put_back_cover, shared_read_opener)
@@ -109,6 +109,10 @@ class Cancelled(Exception):
 
 
 class Busy(Exception):
+    pass
+
+
+class StalePlan(ValueError):
     pass
 
 
@@ -330,9 +334,41 @@ class DuplicateTrack:
     duration: float
     digest: bytes | None
     removable: bool
+    audio: bytes | None = None  # MP3s: digest of the audio only, so copies that differ only in tags match
 
     def identical(self, other):
-        return self.digest is not None and self.digest == other.digest
+        return ((self.digest is not None and self.digest == other.digest)
+                or (self.audio is not None and self.audio == other.audio))
+
+
+def mp3_audio_range(path):
+    """(start, end) of an MP3's audio, without ID3v2 at the start or APEv2 / ID3v1 at the end.
+    None when it isn't an MP3 or a tag looks wrong: then only whole-file equality counts."""
+    if not path.lower().endswith(".mp3"):
+        return None
+    with open(path, "rb") as f:
+        end = os.fstat(f.fileno()).st_size
+        start = 0
+        while True:
+            f.seek(start)
+            h = f.read(10)
+            if h[:3] != b"ID3":
+                break
+            if len(h) < 10 or 0xFF in h[3:5] or any(b & 0x80 for b in h[6:10]):
+                return None
+            start += 10 + (h[6] << 21 | h[7] << 14 | h[8] << 7 | h[9]) + (10 if h[5] & 0x10 else 0)
+        if end - start >= 128:
+            f.seek(end - 128)
+            v1 = f.read(128)
+            # text fields (title..comment) hold no control bytes; "TAG" inside audio frames almost never passes this
+            if v1[:3] == b"TAG" and all(b == 0 or b >= 0x20 for b in v1[3:125]):
+                end -= 128
+        if end - start >= 32:
+            f.seek(end - 32)
+            foot = f.read(32)
+            if foot[:8] == b"APETAGEX":
+                end -= int.from_bytes(foot[12:16], "little") + (32 if foot[23] & 0x80 else 0)
+    return (start, end) if start < end else None
 
 
 def compatible_versions(version, duration, other_version, other_duration):
@@ -391,6 +427,7 @@ class Organizer:
         self._settled = []
         self._start_paths = set()  # normcase paths of the tracks there when the run began
         self._moved_from = {}  # normcase dst -> original src, for tracks this run moved
+        self._numbered_moves = {}  # destination -> name before adding a collision suffix
         # left alone: protected folders inside the library (the library itself can't be one) and files the user
         # unticked in the preview list
         self._protected = protectable(self.root, opts.protected)
@@ -401,6 +438,7 @@ class Organizer:
         }
         self._keeper_choices = {os.path.normcase(p): os.path.normcase(keep) for p, keep in (keeper_choices or {}).items()}
         self.dup_details = {}
+        self._audio_keys = {}
         self._expected_digests = None
         self._deferred_pairs = {}
         self._deferred_members = set()
@@ -674,34 +712,54 @@ class Organizer:
             dirs[:] = [d for d in dirs if _descend(dp, d, self.root) and not self.left_alone(os.path.join(dp, d))]
             yield dp, dirs, files
 
+    def _free_move_target(self, src, target, reserved=()):
+        def occupied(path):
+            return os.path.normcase(path) in reserved or os.path.lexists(path)
+
+        if not occupied(target):
+            return target
+        if self._in_inbox(src):
+            stem, ext = os.path.splitext(target)
+            number = 2
+            while occupied(candidate := f"{stem} ({number}){ext}"):
+                number += 1
+            if self.name_usable(src, os.path.dirname(candidate), os.path.basename(candidate)):
+                return candidate
+        return None
+
     def move(self, src, dst_dir, name=None, *, reason=""):
-        """Use a proposed name when free. Leave a track in place when its destination is occupied."""
+        """Use a proposed name when free. Number colliding inbox tracks."""
         if self.left_alone(dst_dir):  # never into a protected folder: the track stays where it is
             self.errors.append(t("err.protected_target", path=src))
             return None
+        logged = False
         try:
             os.makedirs(dst_dir, exist_ok=True)
             if not self.name_usable(src, dst_dir, name):
                 name = None
-            dst = os.path.join(dst_dir, name or os.path.basename(src))
-            if os.path.normcase(src) == os.path.normcase(dst):
+            target = os.path.join(dst_dir, name or os.path.basename(src))
+            if os.path.normcase(src) == os.path.normcase(target):
                 return None
-            if os.path.lexists(dst):
+            dst = self._free_move_target(src, target)
+            if dst is None:
                 self._pending.add(os.path.normcase(src))
-                self.errors.append(t("err.name_conflict", path=src, target=dst))
+                self.errors.append(t("err.name_conflict", path=src, target=target))
                 return None
             self._write_log("mover", src, dst, reason or ("rename" if os.path.dirname(src) == dst_dir else "genre"))
+            logged = True
             _move_file(src, dst)
         except OSError as e:
-            if "dst" in locals():
+            if logged:
                 self._write_log("falhou", src, dst)
-            if isinstance(e, FileExistsError) and "dst" in locals():
+            if isinstance(e, FileExistsError) and logged:
                 self._pending.add(os.path.normcase(src))
                 self.errors.append(t("err.name_conflict", path=src, target=dst))
             else:
                 self.errors.append(f"{src}: {e}")
             return None
         self._track_moves(src, dst)  # only after it really moved
+        if dst != target:
+            self._numbered_moves[dst] = target
         return dst
 
     def trash(self, path):
@@ -731,6 +789,7 @@ class Organizer:
         self._fp_cache.pop(self._rel(p), None)  # content changes: never reuse its old fingerprint (coarse mtimes)
         before = read_info(p)["duration"]
         tmp = f"{p}.ck-{self.run_id}{os.path.splitext(p)[1]}"
+        logged = False
         try:
             shutil.copy2(p, tmp)
             changed = fix_tags(tmp, genre=genre, clean=clean, **({"credits": credits} if credits else {}))
@@ -739,9 +798,10 @@ class Organizer:
             if check["unreadable"] or not check["duration"] or (before and abs(check["duration"] - before) > 0.5):
                 raise RuntimeError(t("err.tag_check"))
             self._write_log("tags", p, snap, snapshot(tmp))
+            logged = True
             os.replace(tmp, p)
         except BaseException:
-            if self._log is not None:
+            if logged:
                 self._write_log("falhou", p, snap)  # not changed: Undo skips this entry
             raise
         finally:
@@ -1053,15 +1113,18 @@ class Organizer:
         self._deferred_members = set(self._deferred_pairs) | set(self._deferred_pairs.values())
         _write_json(state_path, items)
 
-    def _file_digest(self, path):
+    def _file_digest(self, path, start=0, end=None):
         try:
             with open(path, "rb") as f:
                 before = os.fstat(f.fileno())
                 digest = hashlib.sha256()
-                while chunk := f.read(1024 * 1024):
+                f.seek(start)
+                left = (before.st_size if end is None else end) - start
+                while left > 0 and (chunk := f.read(min(1024 * 1024, left))):
                     if self.cancel.is_set():
                         raise Cancelled()
                     digest.update(chunk)
+                    left -= len(chunk)
                 after = os.stat(path)
                 if (os.path.samestat(before, after) and before.st_size == after.st_size
                         and before.st_mtime_ns == after.st_mtime_ns):
@@ -1069,6 +1132,40 @@ class Organizer:
         except OSError:
             pass
         return None
+
+    def _audio_key(self, path):
+        """Digest of an MP3's audio frames only (tags left out), or None. Remembers size and modified time
+        from before reading, so _unchanged_since_hash can tell if the file changed afterwards."""
+        if path not in self._audio_keys:
+            digest = sig = None
+            try:
+                st = os.stat(path)
+                sig = (st.st_size, st.st_mtime_ns)
+                span = mp3_audio_range(path)
+                digest = self._file_digest(path, *span) if span else None
+            except OSError:
+                pass
+            self._audio_keys[path] = (digest, sig)
+        return self._audio_keys[path][0]
+
+    def _unchanged_since_hash(self, *paths):
+        for p in paths:
+            sig = self._audio_keys.get(p, (None, None))[1]
+            if sig is None:
+                continue
+            try:
+                st = os.stat(p)
+            except OSError:
+                return False
+            if (st.st_size, st.st_mtime_ns) != sig:
+                return False
+        return True
+
+    def _placed(self, p):
+        """In a genre folder: not in _entrada, Sem Genero or Outros, nor loose at the top of the library."""
+        k = os.path.normcase(p)
+        return os.path.dirname(k) != os.path.normcase(self.root) and not self._in_inbox(p) and not any(
+            k.startswith(os.path.normcase(self.target_dir(g)) + os.sep) for g in (NO_GENRE, OTHER))
 
     def _duplicate_details(self, infos, *, review=False):
         """Remember both recordings in every reviewable pair, including versions with different sizes."""
@@ -1085,12 +1182,13 @@ class Organizer:
                     sizes[p] = None
             counts = Counter(sizes.values())
             for p, size in sizes.items():
+                audio = self._audio_key(p)  # first: notes size and modified time before any read
                 digest = None
                 if size is not None and (review or counts[size] > 1):
                     digest = self._file_digest(p)
                 self.dup_details[p] = DuplicateTrack(version_label(p, infos[p]), infos[p]["duration"], digest,
                                                      self._step_scope(p, self.opts.dedupe_all)
-                                                     and os.path.normcase(p) not in self._deferred_members)
+                                                     and os.path.normcase(p) not in self._deferred_members, audio)
         if review:
             self.snapshot = LibrarySnapshot(self.snapshot.files,
                                             {os.path.normcase(p): d.digest for p, d in self.dup_details.items()})
@@ -1102,21 +1200,40 @@ class Organizer:
         for p, info in infos.items():
             if info["unreadable"] or os.path.normcase(p) in self._deferred_pairs:
                 continue
-            key = track_key(p, self.opts.merge_versions, info)
+            key = track_key(self._numbered_moves.get(p, p), self.opts.merge_versions, info)
             if key:
                 groups[key].append((p, info["duration"]))
+
         def keep_priority(entry):
             path, duration = entry
             origin = self._origin(path)
             score = self._score(path, duration, infos[path]["title"], infos[path].get("format", ""))
+            try:
+                span = mp3_audio_range(path)
+                payload_size = span[1] - span[0] if span else score[3]
+            except OSError:
+                payload_size = -1
             return (not self._step_scope(path, self.opts.dedupe_all), os.path.normcase(path) in self._deferred_members,
-                    score, not self._in_inbox(origin), origin)
+                    score[:3], payload_size, score[3], not self._in_inbox(origin), origin)
 
         out = []
         self.dup_best = {}
         for v in groups.values():
             if len(v) > 1 and any(self._step_scope(p, self.opts.dedupe_all) for p, _ in v):
-                ranked = sorted(v, key=keep_priority, reverse=True)
+                priorities = {p: keep_priority((p, duration)) for p, duration in v}
+                ranked = sorted(v, key=lambda entry: priorities[entry[0]], reverse=True)
+                best = ranked[0][0]
+                if not self._placed(self._origin(best)):
+                    # Preserve the library path when the top-ranked recording already has an identical copy there.
+                    best_digest = None
+                    for index, (p, _) in enumerate(ranked[1:], 1):
+                        if priorities[p][:4] != priorities[best][:4]:
+                            break
+                        if self._placed(self._origin(p)):
+                            best_digest = best_digest or self._audio_key(best) or self._file_digest(best)
+                            if best_digest and best_digest == (self._audio_key(p) or self._file_digest(p)):
+                                ranked.insert(0, ranked.pop(index))
+                                break
                 chosen = self._keeper_choices.get(self._origin(ranked[0][0]))
                 if chosen:
                     for index, (p, _) in enumerate(ranked):
@@ -1145,6 +1262,7 @@ class Organizer:
         if self.only_new:
             self._fresh.update(os.path.normcase(p) for p in kept if self.is_new(p))
         infos = self._read_all(list(self.audio_files()) + kept, "dedupe_scan")
+        self._audio_keys = {}  # path -> (audio digest, (size, mtime) before reading)
         losers = [p for p in self.find_duplicates(infos) if os.path.exists(p)]
         if self._reviewed_duplicates is None:
             self._duplicate_details(infos)
@@ -1167,7 +1285,7 @@ class Organizer:
         for i, p in enumerate(losers, 1):
             self._tick("dedupe_remove", i, len(losers), os.path.basename(p))
             keep = self.dup_best[p]
-            if not os.path.isfile(keep):
+            if not os.path.isfile(keep) or not self._unchanged_since_hash(p, keep):
                 self.report["dups_review"] += 1
             elif self._expected_digests is not None and not all(
                     self._matches_reviewed_file(path) for path in (p, keep)):
@@ -1364,7 +1482,7 @@ class Organizer:
         """Takes the images with the `drop` ids out and puts `data` in (only if no other cover is left), on a verified copy; logged
         first, with the removed images kept, so Undo puts everything back. False when there was nothing to change."""
         tmp = f"{p}.ck-{self.run_id}{os.path.splitext(p)[1]}"
-        rows = []
+        rows, logged = [], []
         try:
             shutil.copy2(p, tmp)
             before = read_info(tmp)["duration"]
@@ -1390,6 +1508,7 @@ class Organizer:
                 rows.append(("capa", p, cover_digest(data)))
             for r in rows:
                 self._write_log(*r)
+                logged.append(r)
             self._fp_cache.pop(self._rel(p), None)
             if data:
                 set_cover(tmp, data)
@@ -1399,7 +1518,7 @@ class Organizer:
                 raise RuntimeError(t("err.tag_check"))
             os.replace(tmp, p)
         except BaseException:
-            for _, a, b in rows:
+            for _, a, b in logged:
                 self._write_log("falhou", a, b)  # not changed: Undo skips these entries
             raise
         finally:
@@ -1459,18 +1578,22 @@ class Organizer:
             return canonical, "genre_tag_fixed"
         top = os.path.relpath(p, self.root).split(os.sep)[0]
         if top in (self.names[NO_GENRE], self.names[OTHER]):
-            if JUNK_TAG_SPAM.search(raw):
+            multiple = bool(LIST_SEP.search(raw))
+            if multiple:
+                first, _ = genre_tag_choice(raw)
+                if first is not None:
+                    return first, "genre_tag_fixed"
+            if SPAM.search(raw):
                 return "", "genre_spam_cleared"
-            if is_ambiguous_genre_tag(raw) or " ".join(raw.split()).title() in GENERIC_CYRILLIC_GENRES:
+            if (multiple or raw.strip().isdecimal() or is_ambiguous_genre_tag(raw)
+                    or " ".join(raw.split()).title() in GENERIC_CYRILLIC_GENRES):
                 return "", "genre_tag_fixed"
-            if top == self.names[OTHER] and LIST_SEP.search(raw):
-                return LIST_SEP.split(raw)[0].strip(), "genre_tag_fixed"
             return None, None
         here = os.path.basename(os.path.dirname(p))
         if not self.in_place(p, here):
             return None, None  # not inside a genre folder
         # keep a more specific tag that maps to this folder (e.g. "Afro House" inside House)
-        if normalize_genre(raw) != here or LIST_SEP.search(raw) or JUNK_TAG_SPAM.search(raw):
+        if normalize_genre(raw) != here or LIST_SEP.search(raw) or SPAM.search(raw):
             return canonical_genre_tag(here) or here, "genre_tag_fixed"
         return None, None
 
@@ -1481,9 +1604,14 @@ class Organizer:
         arriving after the review is never organized on the strength of a list it was not on."""
         with library_lock(self.root):
             if duplicates_only and (not self.opts.dedupe or expect is None or self._reviewed_duplicates is None):
-                raise ValueError(t("plan.stale"))
-            if expect is not None and self.library_snapshot() != expect:
-                raise ValueError(t("plan.stale"))
+                raise StalePlan(t("plan.stale"))
+            if expect is not None:
+                try:
+                    same = self.library_snapshot() == expect
+                except (OSError, ValueError):
+                    same = False
+                if not same:
+                    raise StalePlan(t("plan.stale"))
             self._expected_digests = expect.digests if expect is not None and self._reviewed_duplicates is not None else None
             self._load_deferred()
             if duplicates_only:
@@ -1577,16 +1705,20 @@ class Organizer:
                     rep["protected_target"] += 1  # Organize leaves it where it is
                 elif needs_move or name:
                     target_dir = self.target_dir(g) if needs_move else os.path.dirname(p)
-                    target = os.path.join(target_dir, name or os.path.basename(p))
-                    target_key = os.path.normcase(target)
-                    if target_key in move_targets or os.path.lexists(target):
+                    if name and os.path.normcase(os.path.join(target_dir, name)) in move_targets:
+                        name = None
+                    target = self._free_move_target(p, os.path.join(target_dir, name or os.path.basename(p)),
+                                                    move_targets)
+                    if not needs_move and not name:
+                        pass  # the proposed rename is no longer available
+                    elif target is None:
                         rep["name_conflicts"] += 1
                     else:
                         if needs_move:
                             rep[f"to_move|{self.label(g)}"] += 1
                         if name:
                             rep["rename_pending"] += 1
-                        move_targets.add(target_key)
+                        move_targets.add(os.path.normcase(target))
                         dst = target
                         self.plan.append(("move", p, dst))
             elif p in sites:
@@ -1611,6 +1743,7 @@ class Organizer:
         if self.opts.dedupe:
             self._load_deferred()
             dups = self.find_duplicates(infos)
+            self._audio_keys = {}
             self._duplicate_details(infos, review=True)
             rep["dups_pending"] = len(dups)
             self.plan += [("dup", p, self.dup_best[p]) for p in dups]
@@ -1897,6 +2030,23 @@ def _read_log_rows(path):
     return [r for r in csv.reader(text.splitlines()) if r]
 
 
+def _failed_log_rows(rows):
+    """Each failure marker cancels one preceding operation with the same pair."""
+    pending = Counter()
+    failed = set()
+    for i in range(len(rows) - 1, -1, -1):
+        row = rows[i]
+        if len(row) < 3:
+            continue
+        pair = tuple(row[1:3])
+        if row[0] == "falhou":
+            pending[pair] += 1
+        elif pending[pair]:
+            failed.add(i)
+            pending[pair] -= 1
+    return failed
+
+
 def list_runs(root):
     """Runs that can still be undone, newest first: [(run_id, Counter of what each did)]."""
     d = os.path.join(data_dir_for(root), "execucoes")
@@ -1907,9 +2057,9 @@ def list_runs(root):
             log = os.path.join(d, f)
             rows = _read_log_rows(log)
             done = _checkpointed_rows(log)
-            failed = {(r[1], r[2]) for r in rows if r[0] == "falhou" and len(r) > 2}
+            failed = _failed_log_rows(rows)
             for index, r in enumerate(rows):
-                if index not in done and r[0] != "falhou" and len(r) > 2 and (r[1], r[2]) not in failed:
+                if index not in done and r[0] != "falhou" and len(r) > 2 and index not in failed:
                     kinds[r[0]] += 1
         except OSError:
             continue
@@ -1970,8 +2120,8 @@ def _done_rows(log_path):
 def _fully_checkpointed(rows, done):
     if not done:
         return False
-    failed = {(r[1], r[2]) for r in rows if len(r) >= 3 and r[0] == "falhou"}
-    return all(i in done or len(r) < 3 or r[0] == "falhou" or (r[1], r[2]) in failed
+    failed = _failed_log_rows(rows)
+    return all(i in done or len(r) < 3 or r[0] == "falhou" or i in failed
                for i, r in enumerate(rows))
 
 
@@ -2028,7 +2178,7 @@ def track_history(opts):
             if not archived and _fully_checkpointed(rows, done):
                 _archive_undo_log(log)
                 archived = True
-            failed = {(r[1], r[2]) for r in rows if len(r) >= 3 and r[0] == "falhou"}
+            failed = _failed_log_rows(rows)
             reverse_moves = []
             for i, row in enumerate(rows):
                 if len(row) < 3 or not is_audio(row[1]) or row[0] not in ("tags", "mover", "quarentena", "capa", "capa_fora", "genero"):
@@ -2037,7 +2187,7 @@ def track_history(opts):
                 reason = kind
                 if kind == "mover" and len(row) > 3 and row[3] in ("genre", "online", "bpm", "rename"):
                     reason = row[3]
-                status = "failed" if (a, b) in failed else "undone" if archived or i in done else "done"
+                status = "failed" if i in failed else "undone" if archived or i in done else "done"
                 restore = kind == "quarentena" and status == "done" and os.path.isfile(b)
                 if kind == "quarentena" and status == "done" and not restore:
                     status = "unavailable"
@@ -2080,7 +2230,7 @@ def restore_track(opts, entry):
         relative = os.path.relpath(a, recorded_root)
         source = os.path.join(org.root, relative)
         destination = os.path.join(org.root, QUARANTINE, entry.run, relative)
-        if (rows[entry.row][:3] != ["quarentena", a, b] or ["falhou", a, b] in rows
+        if (rows[entry.row][:3] != ["quarentena", a, b] or entry.row in _failed_log_rows(rows)
                 or not is_audio(a) or _norm(recorded_root) != _norm(org.root)
                 or not _direct_library_path(recorded_root, a) or not _direct_library_path(recorded_root, b)
                 or os.path.normcase(b) != os.path.normcase(os.path.join(recorded_root, QUARANTINE, entry.run, relative))
@@ -2189,9 +2339,9 @@ def _undo_last(root, progress, cancel, protected=(), *, expected=None):
         review._load_deferred()
     rep, errors, retry = Counter(), [], [False]
     blocked_paths = set()
-    failed = {(r[1], r[2]) for r in rows if r[0] == "falhou" and len(r) > 2}
+    failed = _failed_log_rows(rows)
     kinds = ("tags", "quarentena", "mover", "extraido", "genero", "capa", "capa_fora")
-    todo = [(i, r) for i, r in enumerate(rows) if r[0] in kinds and len(r) > 2 and (r[1], r[2]) not in failed
+    todo = [(i, r) for i, r in enumerate(rows) if r[0] in kinds and len(r) > 2 and i not in failed
             and i not in done]
     overrides_path = os.path.join(data, "generos_corrigidos.json")
     overrides = _read_json(overrides_path, {})

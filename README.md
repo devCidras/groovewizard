@@ -30,7 +30,7 @@ Called <i>Cratekeeper</i> up to 1.1.0; updating keeps settings, keys and history
 | Separador | O que encontras |
 |---|---|
 | **Atividade** | Configuração atual, progresso de cada passo e resumo da operação. |
-| **Opções** | Passos de organização, tratamento das faixas antigas e **Desligar o PC no fim**. Se ativares esta opção, no fim da organização começa uma contagem de 60 segundos que podes cancelar. Se houver avisos (por exemplo, uma faixa que não deu para ler), o PC desliga-se na mesma e os avisos ficam guardados num ficheiro, que a app indica. Se cancelares a organização ou ela parar com um erro, o PC não se desliga. |
+| **Opções** | Passos de organização, tratamento das faixas antigas e **Desligar o PC no fim**. Se ativares esta opção, no fim da organização começa uma contagem de 60 segundos que podes cancelar. Se houver avisos (por exemplo, uma faixa que não deu para ler), o PC desliga-se na mesma e os avisos ficam guardados num ficheiro, que a app indica. Se cancelares a organização ou ela parar com um erro, o PC não se desliga. Se o Windows não aceitar desligar, a app avisa-te. |
 | **Fontes online** | Chaves opcionais de [Discogs](https://www.discogs.com/settings/developers) e [Last.fm](https://www.last.fm/api/account/create). **Verificar** testa a chave e **Limpar** remove-a. |
 | **Ferramentas** | Pastas protegidas, relatório, histórico para desfazer e quarentena. |
 | **Biblioteca DJ** | Caixa **Por rever**, importação de playlists do rekordbox, **Histórico por música** e **Preparar um set**. |
@@ -41,7 +41,7 @@ A tecla **F1** abre a ajuda em qualquer separador.
 ### Se só queres remover repetidas
 
 1. Na lista da pré-visualização, ativa **Mostrar só repetidas** se houver outras ações. Seleciona um par. **Vai para a quarentena** e **Fica na biblioteca** mostram os dois nomes. Nos detalhes tens os caminhos completos, a versão e a duração, quando disponíveis.
-2. Ouve cada cópia. **Idênticas** assinala ficheiros com conteúdo igual e vem marcado de origem. Uma **Possível repetida** fica desmarcada até decidires. Se preferires conservar a outra gravação, usa **Trocar a cópia que fica** quando o botão estiver disponível.
+2. Ouve cada cópia. **Idênticas** assinala ficheiros com o mesmo som e vem marcado de origem. Nas MP3, as tags podem ser diferentes (por exemplo, uma cópia de outro pack com um site no género). Fica a cópia que já está na pasta do género. Uma **Possível repetida** fica desmarcada até decidires. Se preferires conservar a outra gravação, usa **Trocar a cópia que fica** quando o botão estiver disponível.
 3. Confirma **Enviar só as repetidas marcadas**. Antes de mover os ficheiros, a app volta a verificar o conteúdo das duas cópias. Para guardar uma decisão para outra sessão, abre **Biblioteca DJ → Por rever** e escolhe **Adiar**. Podes retomá-la em **Ver adiadas → Voltar a rever**.
 
 ### Biblioteca DJ e Radar DJ
@@ -59,11 +59,11 @@ O Radar consulta Mixmag, DJ Mag, Rádio Oxigénio e Digital DJ Tips ao abrires o
 ## O que faz
 
 1. **Descompacta os packs** que descarregaste (`.zip`, `.rar`, `.7z`, mesmo packs dentro de packs). Para `.rar` e `.7z` é preciso o [7-Zip](https://7-zip.org).
-2. **Arruma por género**: cada faixa vai para a pasta do seu género (ex.: `House/Tech House`). Se a faixa não disser o género, usa o nome do pack (ex.: "Best New Hard Techno" → `Techno/Hard Techno`). Se não houver nada, vai para `Sem Genero`.
+2. **Arruma por género**: cada faixa vai para a pasta do seu género (ex.: `House/Tech House`). Se a faixa não disser o género, usa o nome do pack (ex.: "Best New Hard Techno" → `Techno/Hard Techno`). Se não houver nada, vai para `Sem Genero`. Se já existir lá outra faixa com o mesmo nome, a nova fica com um número no fim (ex.: `Intro (2).mp3`), para não ficar esquecida na `_entrada`.
 3. **Deteta repetidas** por artista, título e versão. A opção de juntar versões também permite comparar edições como *Radio Edit* e *Club Mix*. [Como comparar as cópias](#se-só-queres-remover-repetidas)
 4. **Procura o género online** das faixas que não o têm (Discogs, Last.fm e, se quiseres, MusicBrainz). É uma estimativa, não uma garantia.
 5. **Separa por BPM** as faixas sem género (`BPM 122-128`, `BPM 128-135`, …). Se a faixa não traz o BPM, a app mede-o no áudio.
-6. **Limpa as tags**: grava o género dentro da faixa (o rekordbox / Serato passam a mostrá-lo) e tira nomes de sites como `www.djsoundtop.com` do título, álbum e comentários.
+6. **Limpa as tags**: grava o género dentro da faixa (o rekordbox / Serato passam a mostrá-lo) e tira nomes de sites como `www.djsoundtop.com` ou `djsoundtop.ru` do título, álbum, comentários e género. Se o género tiver vários valores (ex.: `site; House`), fica o primeiro que for um género a sério.
 7. **Limpa os nomes das faixas novas**: tira o site e o número de faixa do nome do ficheiro (`05. Artista - Título` → `Artista - Título`) e, se quiseres, dá o nome `Artista - Título (Extended Mix)`. As faixas dos packs mudam logo; outras faixas novas só depois de confirmares. As que já tinhas não mudam de nome (o rekordbox deixaria de as encontrar), a não ser que ligues a opção para as faixas antigas, que pergunta antes.
 8. **Agrupa géneros parecidos**: `House/Tech House`, `Techno/Hard Techno`, `Melodic & Indie/…`, `Bass & Breaks/…`, `Dance & Mainstage/…`.
 9. **Pastas protegidas**: escolhes pastas em que a app nunca toca (os teus edits, sets já preparados).
@@ -187,11 +187,11 @@ python app.py
 **What it does**
 
 - Unpacks the packs you download (zip/rar/7z, packs inside packs too; rar/7z need [7-Zip](https://7-zip.org)).
-- Puts each track in the folder of its genre (from the track's genre, else from the pack name).
-- Byte-identical copies are selected by default. Artist and title matches, including Radio Edit and Club Mix when enabled, need your approval. Listen to both tracks, choose which copy stays and send just the selected duplicates to quarantine.
+- Puts each track in the folder of its genre (from the track's genre, else from the pack name). If a track with the same name is already there, the new one gets a number at the end (e.g. `Intro (2).mp3`), so it isn't left behind in `_entrada`.
+- Identical copies are selected by default. For MP3s, this includes copies with the same audio and different tags (for example, the same track from another pack with a website as its genre). The copy already in its genre folder stays. Artist and title matches, including Radio Edit and Club Mix when enabled, need your approval. Listen to both tracks, choose which copy stays and send just the selected duplicates to quarantine.
 - Looks up missing genres online (Discogs, Last.fm, optionally MusicBrainz) — an estimate, not a guarantee.
 - Splits tracks without a genre by BPM (measured from the audio when the track doesn't have it) and saves the genre inside each track.
-- Removes website names (e.g. `www.djsoundtop.com`) from tags, and website names and track numbers (`05. `) from new tracks' file names; can name new tracks `Artist - Title (Extended Mix)`. Tracks from packs change right away, other new tracks after you confirm; tracks you already had keep their name unless you turn on the option for old tracks (it asks first).
+- Removes website names (e.g. `www.djsoundtop.com`, `djsoundtop.ru`) from tags, including the genre (with several values, such as `site; House`, the first real genre is kept), and website names and track numbers (`05. `) from new tracks' file names; can name new tracks `Artist - Title (Extended Mix)`. Tracks from packs change right away, other new tracks after you confirm; tracks you already had keep their name unless you turn on the option for old tracks (it asks first).
 - Optionally adds cover art to tracks without one (Deezer, and Discogs with the key); existing covers are never replaced. *Replace site covers* (option) takes out site ads and generic covers (e.g. the Beatport logo) and looks for the real one; *See repeated covers…* lets you tick the ones from new sites.
 - Protected folders are never touched. *Only new tracks* becomes available after the first completed full run. Under *Also on old tracks…*, you can independently repeat genre sorting, duplicate removal, online genre lookup, BPM sorting, genre tag writing, website-name cleanup in tags, adding missing cover art, or replacing site covers on old tracks. All overrides default to off. Duplicate comparison may still read the whole library; it only changes old tracks when selected. *Report* lists tracks with problems without changing anything.
 - Formats: MP3, FLAC, AIFF/AIF, WAV, and M4A. If a listed extension differs from the actual format, the app uses the format detected in the file.
@@ -206,7 +206,7 @@ python app.py
 4. Close rekordbox or Serato. Select **Organize with the ticked ones** in the list to apply your selection, or **Organize** in the main window for a full run with the current options.
 5. Follow progress and results in **Activity**. To find moved tracks in rekordbox, use *File → Manage Missing Files → Auto Relocate*, then *Reload Tag*.
 
-**Options** controls the organization steps and optional PC shutdown after a successful run. **Online sources** holds the optional Discogs and Last.fm keys. **Tools** also provides the library report, quarantine and **Undo…**. Press **F1** for help. [See the English interface](docs/7-english.png)
+**Options** controls the organization steps and optional PC shutdown after a successful run (if Windows refuses it, the app tells you). **Online sources** holds the optional Discogs and Last.fm keys. **Tools** also provides the library report, quarantine and **Undo…**. Press **F1** for help. [See the English interface](docs/7-english.png)
 
 ### Review copies before removing them
 
