@@ -501,6 +501,7 @@ class Window(QMainWindow):
             self.reset_rows(Options(**selected), "run")
         self.protected_count.setText(str(self.protected.count()))
         sources = [name for name, edit in (("Discogs", self.discogs), ("Last.fm", self.lastfm)) if edit.text().strip()]
+        sources += ["MusicBrainz"] if selected["musicbrainz"] else []
         self.source_names.setText(", ".join(sources) or t("overview.none"))
 
     def _options_page(self, opts, shutdown):
@@ -551,7 +552,7 @@ class Window(QMainWindow):
                       discogs=link.format(c=C["accent"], h="https://www.discogs.com/settings/developers", x=t("link.discogs")),
                       lastfm=link.format(c=C["accent"], h="https://www.last.fm/api/account/create", x=t("link.lastfm"))))
         self.discogs = self._secret(lay, "Discogs token", keys.get("discogs_token", ""), "discogs")
-        self.lastfm = self._secret(lay, "Last.fm API key", keys.get("lastfm_api_key", ""), "lastfm")
+        self.lastfm = self._secret(lay, "Last.fm API key (Pro)", keys.get("lastfm_api_key", ""), "lastfm")
         page.addWidget(c)
         page.addStretch()
 

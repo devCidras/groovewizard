@@ -1,4 +1,4 @@
-"""Genre lookup online: Discogs (styles per track), Last.fm and MusicBrainz (tags per artist). Cached in JSON."""
+"""Genre lookup online: Discogs (styles per track), MusicBrainz and Last.fm (tags per artist). Cached in JSON."""
 import http.client
 import json
 import os
@@ -10,14 +10,17 @@ import urllib.parse
 import urllib.request
 
 from . import __version__
+from .i18n import t
 from .regras import ONLINE_RULES
 from .tags import norm
 
 UA = f"GrooveWizard/{__version__} (+https://github.com/devCidras/groovewizard)"
 
+LASTFM_NEEDS_PRO = 33  # Last.fm error: since December 2026 only the keys of paid Pro accounts may ask for genres
+
 
 def check_key(service, key, timeout=15):
-    """-> ("ok", detail) | ("invalid", "") | ("offline", error). One small request, nothing is cached."""
+    """-> ("ok", detail) | ("invalid", "") | ("pro", "") | ("offline", error). One small request, nothing is cached."""
     key = (key or "").strip()
     if not key:
         return "invalid", ""
@@ -31,20 +34,21 @@ def check_key(service, key, timeout=15):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.load(r)
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):  # Discogs: bad token; Last.fm answers 403 for an invalid key
-            return "invalid", ""
-        if service == "discogs" or e.code >= 429:
-            return "offline", f"HTTP {e.code}"  # busy / server error: we don't know if the key is good
+        refused = e.code in (401, 403)  # Discogs: bad token; Last.fm answers 403 for an invalid key
         try:
-            data = json.load(e)  # Last.fm explains a bad key in the body
+            data = json.load(e) if service == "lastfm" and e.code < 429 else None  # Last.fm explains it in the body
         except Exception:
-            return "offline", f"HTTP {e.code}"
+            data = None
+        if not isinstance(data, dict) or not data.get("error"):  # busy / server error: we don't know if the key is good
+            return ("invalid", "") if refused else ("offline", f"HTTP {e.code}")
     except (OSError, http.client.HTTPException, ValueError) as e:
         return "offline", str(getattr(e, "reason", e))
     if not isinstance(data, dict):
         return "offline", "unexpected response"
     if service == "lastfm" and data.get("error"):
         detail = data.get("message", "")
+        if data["error"] == LASTFM_NEEDS_PRO:
+            return "pro", ""
         return ("invalid", "") if data["error"] in (10, 26) else ("offline", detail if isinstance(detail, str) else "")
     username = data.get("username", "")
     return "ok", username if service == "discogs" and isinstance(username, str) else ""
@@ -83,6 +87,8 @@ def pick(tag_counts):
 class Cached:
     """JSON cache + minimum interval between requests + retry on 429/5xx."""
 
+    busy_retries = 0  # extra tries, 1 second apart, for a server that is often busy (503)
+
     def __init__(self, path, interval, cancel=None):
         self.path, self.interval, self.last = path, interval, 0.0
         self.cancel = cancel or threading.Event()
@@ -95,13 +101,18 @@ class Cached:
             self.cache = {}
         self.disabled = False
         self.problem = ""
+        self.busy_items = self.unanswered = 0  # items given up on because the server was busy: in a row / in total
+
+    def refused(self, answer):
+        """True if the service says this key can't be used: the source stays off for the rest of the run."""
+        return False
 
     def fetch(self, url, headers):
         if self.disabled:
             return None
-        last_error = "offline"
-        for wait in (0, 2, 10):
-            delay = max(wait, self.interval - (time.time() - self.last))
+        last_error, waits = "offline", [0, *[1] * self.busy_retries, 2, 10]
+        while waits:
+            delay = max(waits.pop(0), self.interval - (time.time() - self.last))
             if self.cancel.wait(delay):
                 return None
             self.last = time.time()
@@ -112,17 +123,29 @@ class Cached:
                     self.disabled, self.problem = True, "unexpected JSON"
                     return None
                 if data.get("error"):  # Deezer quota / Last.fm bad key, with a 200
+                    self.refused(data)
                     return None
+                self.busy_items = 0
                 return data
             except urllib.error.HTTPError as e:
                 last_error = f"HTTP {e.code}"
+                if self.refused(e):
+                    return None
                 if e.code in (400, 404):
                     return {}  # this item cannot be found
                 if e.code not in (408, 429, 500, 502, 503, 504):
                     self.disabled, self.problem = True, last_error
                     return None  # e.g. a bad key: tried again next time
+                if e.code == 503:
+                    continue
             except (OSError, http.client.HTTPException, ValueError) as e:  # dropped connection, bad data, timeout
                 last_error = str(getattr(e, "reason", e)) or type(e).__name__
+            waits = [w for w in waits if w > 1]  # the 1-second tries are only for a busy server
+        self.busy_items += 1
+        if self.busy_retries and last_error == "HTTP 503" and self.busy_items < 3:
+            self.unanswered += 1
+            self.problem = t("err.source_busy", n=self.unanswered)
+            return None  # only this item is skipped: the server may answer the next one
         self.disabled, self.problem = True, last_error
         return None  # failed: not cached, retried next run
 
@@ -296,6 +319,16 @@ class LastFM(Cached):
         super().__init__(os.path.join(data_dir, "cache_lastfm.json"), 0.25, cancel)
         self.key = key
 
+    def refused(self, answer):
+        try:
+            code = (answer if isinstance(answer, dict) else json.load(answer)).get("error")
+        except Exception:  # not JSON: the HTTP status decides
+            return False
+        if code != LASTFM_NEEDS_PRO:
+            return False
+        self.disabled, self.problem = True, t("err.lastfm_pro")
+        return True
+
     def tags(self, artist):
         k = artist.lower()
         if k in self.cache and not isinstance(self.cache[k], list):
@@ -320,7 +353,9 @@ class LastFM(Cached):
 
 
 class MusicBrainz(Cached):
-    """No key needed, but 1 request/second: slow for big libraries."""
+    """Free and without a key, but 1 request/second and often busy: slow for big libraries."""
+
+    busy_retries = 6
 
     def __init__(self, data_dir, cancel=None):
         super().__init__(os.path.join(data_dir, "cache_musicbrainz.json"), 1.1, cancel)
@@ -340,20 +375,10 @@ class MusicBrainz(Cached):
             hit = next((a for a in artists if isinstance(a, dict) and isinstance(a.get("name"), str)
                         and norm(a["name"]) == k and isinstance(a.get("score", 0), (int, float))
                         and a.get("score", 0) >= 90 and isinstance(a.get("id"), str)), None) if isinstance(artists, list) else None
-            out = []
-            if hit:
-                full = self.fetch(f"https://musicbrainz.org/ws/2/artist/{hit['id']}?fmt=json&inc=genres+tags", self.h)
-                if full is None:
-                    return []
-                seen = {}
-                genres, tags = full.get("genres", []), full.get("tags", [])
-                rows = (genres if isinstance(genres, list) else []) + (tags if isinstance(tags, list) else [])
-                for x in rows:
-                    if isinstance(x, dict) and isinstance(x.get("name"), str):
-                        count = x.get("count", 0) if isinstance(x.get("count", 0), (int, float)) else 0
-                        seen[x["name"]] = max(seen.get(x["name"], 0), count)
-                out = sorted(seen.items(), key=lambda kv: -kv[1])
-            self.cache[k] = out
+            tags = (hit or {}).get("tags", [])  # genres are tags too, and the search already brings them
+            self.cache[k] = sorted(((x["name"], x["count"]) for x in (tags if isinstance(tags, list) else [])
+                                    if isinstance(x, dict) and isinstance(x.get("name"), str)
+                                    and isinstance(x.get("count"), (int, float))), key=lambda tag: -tag[1])
         return [x for x in self.cache[k] if isinstance(x, (list, tuple)) and len(x) == 2]
 
 
@@ -391,4 +416,5 @@ class Lookup:
 
     @property
     def problems(self):
-        return [s.problem for s in (self.dg, self.lf, self.mb) if s and s.problem]
+        return [f"{name}: {s.problem}" for name, s in (("Discogs", self.dg), ("Last.fm", self.lf), ("MusicBrainz", self.mb))
+                if s and s.problem]

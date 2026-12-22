@@ -1,6 +1,6 @@
 """Terms and Conditions shown in the installer and on first run. Bump VERSION when the text changes (asks again)."""
 
-VERSION = "7"
+VERSION = "8"
 
 TERMS = {
     "pt": """TERMOS E CONDIÇÕES DE UTILIZAÇÃO — GrooveWizard
@@ -15,7 +15,7 @@ Usas o programa por tua conta e risco. Recomendamos que faças uma cópia de seg
 O programa é fornecido "tal como está", sem garantias de qualquer tipo, nos termos da licença GPL-3.0. Os autores não são responsáveis por perda de dados, de cues, de playlists, de análises ou por qualquer outro dano resultante da utilização.
 
 4. Serviços de terceiros
-Se ativares a procura online, o programa envia o artista e o título ao Discogs, e só o artista ao Last.fm e/ou MusicBrainz. Para procurar capas, o Deezer e, com chave, o Discogs recebem artista e título. Ficas sujeito aos termos desses serviços. As chaves de API ficam apenas neste computador e não são enviadas aos autores.
+A procura de géneros online vem ligada e podes desligá-la em Opções. Para as faixas sem género, o programa envia só o artista ao MusicBrainz e, se puseres as chaves, o artista e o título ao Discogs e só o artista ao Last.fm. Para procurar capas, o Deezer e, com chave, o Discogs recebem artista e título. Ficas sujeito aos termos desses serviços. As chaves de API ficam apenas neste computador e não são enviadas aos autores.
 
 5. Privacidade
 O programa não recolhe nem envia dados para os autores. Ao abrir, pergunta sempre ao GitHub se há uma versão nova (o GitHub vê o teu IP, como em qualquer pedido na internet). Definições, chaves, caches e registos ficam em %APPDATA%\\GrooveWizard no teu computador.
@@ -43,7 +43,7 @@ You use the program at your own risk. We recommend backing up your music and you
 The program is provided "as is", without warranty of any kind, under the GPL-3.0 license. The authors are not liable for loss of data, cues, playlists, analysis or any other damage arising from its use.
 
 4. Third-party services
-If you enable online lookup, the program sends artist and title to Discogs, and only the artist to Last.fm and/or MusicBrainz. For cover searches, Deezer and, with a key, Discogs receive artist and title. You are subject to those services' terms. API keys stay on this computer and are never sent to the authors.
+Online genre lookup is on by default and you can turn it off in Options. For tracks without a genre, the program sends only the artist to MusicBrainz and, if you add the keys, artist and title to Discogs and only the artist to Last.fm. For cover searches, Deezer and, with a key, Discogs receive artist and title. You are subject to those services' terms. API keys stay on this computer and are never sent to the authors.
 
 5. Privacy
 The program does not collect or send any data to the authors. On every start-up it asks GitHub whether a new version exists (GitHub sees your IP, as with any internet request). Settings, keys, caches and logs are kept in %APPDATA%\\GrooveWizard on your computer.

@@ -83,7 +83,7 @@ class Options:
     delete_archives: bool = False
     dedupe: bool = True
     online: bool = True
-    musicbrainz: bool = False
+    musicbrainz: bool = True  # free and without a key; settings already saved keep their own value
     write_tags: bool = True
     clean_sites: bool = True
     bpm_folders: bool = True

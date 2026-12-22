@@ -29,8 +29,8 @@ HELP = {
   <li><b>Fecha o rekordbox / Serato.</b> A app mexe nos ficheiros e eles não podem estar abertos.</li>
   <li>Em <b>Pasta das músicas</b>, escolhe a tua biblioteca (ex.: <code>D:\\musica</code>). Os packs que
       descarregas (.zip, .rar) podem ficar lá dentro: a app descompacta-os.</li>
-  <li><b>Fontes online</b> (opcional): cola as chaves grátis do Discogs e do Last.fm. Ajudam a descobrir o género
-      das faixas que não o têm.</li>
+  <li><b>Fontes online</b>: a app procura o género das faixas que não o têm no MusicBrainz, sem chave. Se quiseres,
+      junta o token grátis do Discogs, que procura faixa a faixa.</li>
   <li>Em <b>Opções</b>, escolhe os passos da organização.</li>
   <li><b>Pré-visualizar</b> não mexe em nada e mostra as mudanças que consegue prever. Não inclui faixas ainda dentro
       dos packs, resultados online nem limpeza de sites dentro das tags. Se houver alterações previstas, usa
@@ -42,11 +42,12 @@ HELP = {
   <li>No fim, no <b>rekordbox</b>: <i>Ficheiro › Gerir faixas inexistentes › Auto Relocate</i> (escolhe a pasta) e
       depois, na Coleção, <i>Ctrl+A › botão direito › Recarregar tag</i>.</li>
 </ol>
-<h3>Criar as chaves (grátis, 2 minutos)</h3>
+<h3>Criar as chaves (opcional)</h3>
 <p><b>Discogs:</b> entra em <a href="https://www.discogs.com/settings/developers">discogs.com/settings/developers</a>
-   e carrega em <i>Generate new token</i>.<br>
-   <b>Last.fm:</b> em <a href="https://www.last.fm/api/account/create">last.fm/api/account/create</a> preenche nome e
-   descrição e copia a <i>API key</i>.</p>
+   e carrega em <i>Generate new token</i>. É grátis.<br>
+   <b>Last.fm:</b> desde dezembro de 2026 só dá géneros a contas <a href="https://www.last.fm/pro">Pro</a>, que são pagas.
+   Se tiveres uma, cria a <i>API key</i> em
+   <a href="https://www.last.fm/api/account/create">last.fm/api/account/create</a>.</p>
 <h3>O que a app faz às faixas</h3>
 <ul>
   <li><b>Género:</b> cada faixa vai para a pasta do seu género (ex.: <code>House\\Tech House</code>). Se a faixa não
@@ -125,8 +126,8 @@ HELP = {
   <li><b>Close rekordbox / Serato.</b> The app works on the files and they can't be open.</li>
   <li>Under <b>Music folder</b>, choose your library (e.g. <code>D:\\Music</code>). The packs you download
       (.zip, .rar) can stay in there: the app unpacks them.</li>
-  <li><b>Online sources</b> (optional): paste your free Discogs and Last.fm keys. They help find the genre of tracks
-      that don't have one.</li>
+  <li><b>Online sources</b>: the app looks up the genre of tracks that don't have one on MusicBrainz, without a key.
+      If you like, add the free Discogs token, which looks up each track.</li>
   <li>Under <b>Options</b>, choose the steps to run.</li>
   <li><b>Preview</b> changes nothing and shows what it can predict. It excludes tracks still inside archives, online
       results and website cleanup inside tags. If changes are available, open <b>See list</b> or <b>See duplicates</b>.
@@ -137,11 +138,12 @@ HELP = {
   <li>Afterwards, in <b>rekordbox</b>: <i>File › Manage Missing Files › Auto Relocate</i> (pick the folder), then in
       the Collection <i>Ctrl+A › right-click › Reload Tag</i>.</li>
 </ol>
-<h3>Getting the keys (free, 2 minutes)</h3>
+<h3>Getting the keys (optional)</h3>
 <p><b>Discogs:</b> go to <a href="https://www.discogs.com/settings/developers">discogs.com/settings/developers</a>
-   and click <i>Generate new token</i>.<br>
-   <b>Last.fm:</b> at <a href="https://www.last.fm/api/account/create">last.fm/api/account/create</a> fill in a name
-   and description and copy the <i>API key</i>.</p>
+   and click <i>Generate new token</i>. It's free.<br>
+   <b>Last.fm:</b> since December 2026 it only gives genres to <a href="https://www.last.fm/pro">Pro</a> accounts, which
+   are paid. If you have one, create the <i>API key</i> at
+   <a href="https://www.last.fm/api/account/create">last.fm/api/account/create</a>.</p>
 <h3>What the app does to your tracks</h3>
 <ul>
   <li><b>Genre:</b> each track goes to the folder of its genre (e.g. <code>House\\Tech House</code>). If the track has
@@ -224,7 +226,7 @@ ABOUT = {
 <p><b>{a}</b> — <a href="{r}">{rs}</a></p>
 <h3>Construído com</h3>
 <p class="muted">Python · PySide6 (Qt) · mutagen · Send2Trash · numpy · soundfile (libsndfile)<br>
-   Dados de géneros: Discogs, Last.fm e MusicBrainz.<br>
+   Dados de géneros: MusicBrainz, Discogs e Last.fm.<br>
    Este programa não está associado ao rekordbox, Serato, Beatport, Discogs, Last.fm ou MusicBrainz.</p>
 <h3>Licença</h3>
 <p class="muted">GPL-3.0 — podes usar, estudar, alterar e partilhar; versões alteradas que distribuas têm de manter o código aberto. Componentes de terceiros e as suas licenças: pasta <code>licencas</code> da instalação.</p>
@@ -238,7 +240,7 @@ ABOUT = {
 <p><b>{a}</b> — <a href="{r}">{rs}</a></p>
 <h3>Built with</h3>
 <p class="muted">Python · PySide6 (Qt) · mutagen · Send2Trash · numpy · soundfile (libsndfile)<br>
-   Genre data: Discogs, Last.fm and MusicBrainz.<br>
+   Genre data: MusicBrainz, Discogs and Last.fm.<br>
    This program is not affiliated with rekordbox, Serato, Beatport, Discogs, Last.fm or MusicBrainz.</p>
 <h3>License</h3>
 <p class="muted">GPL-3.0 — free to use, study, modify and share; modified versions you distribute must stay open source. Third-party components and their licenses: <code>licencas</code> folder of the installation.</p>

@@ -2337,15 +2337,20 @@ def test_musicbrainz_escapes_search_and_caches_bad_items():
     mb.interval = 0
     with patch.object(online.urllib.request, "urlopen", side_effect=[
         urllib.error.HTTPError("u", 400, "", {}, None),
-        io.BytesIO(b'{"artists":[{"name":"Next","score":100,"id":"next"}]}'),
-        io.BytesIO(b'{"genres":[{"name":"techno","count":1}]}'),
+        io.BytesIO(b'{"artists":[{"name":"Next","score":100,"id":"next","tags":[{"name":"house","count":1},'
+                   b'{"name":"techno","count":3},{"name":5,"count":9},{"name":"bad"}]}]}'),
     ]) as query:
         artist = r'A "Quote" \ Band'
         assert mb.tags(artist) == mb.tags(artist) == []
         assert not mb.disabled and query.call_count == 1
         url = urllib.parse.urlsplit(query.call_args.args[0].full_url)
         assert urllib.parse.parse_qs(url.query)["query"] == [r'artist:"A \"Quote\" \\ Band"']
-        assert mb.tags("Next") == [("techno", 1)] and query.call_count == 3
+        assert mb.tags("Next") == [("techno", 3), ("house", 1)] and query.call_count == 2  # one request per artist
+
+
+def test_free_genre_sources():
+    from free_sources_checks import check_free_sources
+    check_free_sources(os.path.join(TMP, "free-sources"))
 
 
 def test_online_genre_specificity():
@@ -2515,6 +2520,7 @@ if __name__ == "__main__":
         test_bpm()
         test_audit_names_config_and_online()
         test_musicbrainz_escapes_search_and_caches_bad_items()
+        test_free_genre_sources()
         test_online_genre_specificity()
         test_discogs_styles_match_artist()
         test_discogs_image_cache_write_failure()
