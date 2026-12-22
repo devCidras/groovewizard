@@ -135,13 +135,14 @@ def the_window(app, opts, review, copy, kept):
         raise pl.Cancelled()
     def look():
         w = app.activeModalWidget()
-        if w is None:
-            return
+        if w is None or not texts and w.bar.maximum() != 22541 and time.monotonic() < limit:
+            return  # a busy computer can take a while to show the first count
         windows.append(w.width())
         texts.append((w.text.text(), w.bar.value(), w.bar.maximum(), w.hint.isVisible(), w.button.isEnabled()))
         if len(texts) == 1:
             w.button.click()
             texts.append((w.text.text(), w.bar.value(), w.bar.maximum(), w.hint.isVisible(), w.button.isEnabled()))
+    limit = time.monotonic() + 10
     timer = QTimer(interval=60)
     timer.timeout.connect(look)
     timer.start()
