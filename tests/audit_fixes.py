@@ -141,14 +141,17 @@ def exported_set(root, make):
     track = make(str(root / "music" / "A.wav"), 1, "A", "T", "House")
     usb = root / "usb"
     usb.mkdir()
+    if os.name == "nt":  # a pen everyone can read, whatever the permissions of the temporary folder are
+        subprocess.run(["icacls", str(usb), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
     opts = options(root / "music")
     tracks = lib.catalogue(opts, threading.Event())[0]
     folder = Path(lib.export_set(opts, [tracks[track]], usb, threading.Event(), "Set")).parent
     assert [p.name for p in usb.iterdir()] == ["Set"]
-    if os.name == "nt":  # permissions come from the pen; private ones would lock other PCs out of the set
-        listing = subprocess.run(["icacls", str(folder)], capture_output=True, text=True, errors="replace").stdout
-        entries = [line for line in listing.splitlines() if ":(" in line]
-        assert entries and all("(I)" in line for line in entries), listing
+    if os.name == "nt":  # the set can be opened by whoever can open the pen; private permissions would lock other PCs out
+        def allowed(path):
+            listing = subprocess.run(["icacls", str(path)], capture_output=True, text=True, errors="replace").stdout
+            return {line.replace(str(path), "").split(":(")[0].strip() for line in listing.splitlines() if ":(" in line}
+        assert len(allowed(usb)) > 1 and allowed(folder) == allowed(usb), (allowed(folder), allowed(usb))
 
 
 def odd_names(root, make):
