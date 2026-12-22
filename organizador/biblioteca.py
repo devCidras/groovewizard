@@ -1,10 +1,7 @@
-"""Library review, rekordbox playlist references and portable set exports."""
+"""Library review and rekordbox playlist references."""
 import os
 import ntpath
 import re
-import shutil
-import sys
-import uuid
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from contextlib import nullcontext
@@ -14,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import pipeline as pl
 from .i18n import t
-from .tags import artist_title, normalize_genre, is_audio, read_info
+from .tags import artist_title, is_audio, normalize_genre
 
 PLAYLIST_FILE = "rekordbox_playlists.json"
 DEFERRED_FILE = pl.DEFERRED_FILE
@@ -48,10 +45,6 @@ class Track:
     raw_title: str
     raw_genre: str
     artists: tuple = ()
-
-    @property
-    def exportable(self):
-        return self.stamp[0] > 0 and "report_unreadable" not in self.problems
 
 
 def catalogue(opts, cancel, duplicates=False, previous=None, *, background_index=False):
@@ -193,68 +186,3 @@ def playlist_description(playlists, path):
     if names is None:
         return t("dj.path_not_in_xml")
     return t("dj.memberships", n=len(names), names=", ".join(names)).rstrip()
-
-
-def _set_filename(number, path):
-    """Keep the running order and extension, even when the original fills a filename."""
-    original = Path(path)
-    prefix = f"{number:03d} - "
-    suffix = original.suffix
-    encoding, limit = ("utf-16-le", 510) if os.name == "nt" else (sys.getfilesystemencoding(), 255)
-    budget = limit - len((prefix + suffix).encode(encoding))
-    stem = original.stem.encode(encoding)[:budget].decode(encoding, errors="ignore")
-    return prefix + stem + suffix
-
-
-def export_set(opts, selection, target, cancel, name="DJ Set"):
-    """Publish an entirely new folder on the destination volume only after the last copy succeeds."""
-    tracks = list(selection)
-    org = pl.Organizer(opts, cancel=cancel)
-    target = Path(target).resolve(strict=True)
-    if not tracks or not target.is_dir() or pl._inside(pl._norm(target), pl._norm(org.root)):
-        raise ValueError(t("dj.export_target"))
-    name = name.strip()
-    if (not name or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name.endswith((".", " "))
-            or name in (".", "..") or re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)", name, re.I)):
-        raise ValueError(t("dj.bad_name"))
-    destination = target / name
-    if os.path.lexists(destination):
-        raise FileExistsError(t("dj.set_exists"))
-    with pl.library_lock(org.root):
-        for track in tracks:
-            if not track.exportable:
-                raise ValueError(t("dj.unreadable_export", name=Path(track.path).name))
-        if sum(track.stamp[0] for track in tracks) > shutil.disk_usage(target).free:
-            raise ValueError(t("dj.space"))
-        # A private staging folder also prevents an incomplete playlist appearing after unplugging a drive.
-        # not mkdtemp(): on an NTFS pen its private permissions would keep other PCs from opening the set
-        stage = target / f".groovewizard-{uuid.uuid4().hex}"
-        stage.mkdir()
-        try:
-            entries = ["#EXTM3U"]
-            for i, track in enumerate(tracks, 1):
-                if cancel.is_set():
-                    raise pl.Cancelled()
-                if not library_file(org, track.path) or stamp(track.path) != track.stamp:
-                    raise ValueError(t("plan.stale"))
-                filename = _set_filename(i, track.path)
-                with open(track.path, "rb") as src, (stage / filename).open("xb") as dst:
-                    while block := src.read(1024 * 1024):
-                        if cancel.is_set():
-                            raise pl.Cancelled()
-                        dst.write(block)
-                if stamp(track.path) != track.stamp or (stage / filename).stat().st_size != track.stamp[0]:
-                    raise ValueError(t("plan.stale"))
-                if read_info(stage / filename)["unreadable"]:
-                    raise ValueError(t("dj.unreadable_export", name=Path(track.path).name))
-                entries.append(filename)
-            (stage / "Set.m3u8").write_text("\n".join(entries) + "\n", encoding="utf-8")
-            if cancel.is_set():
-                raise pl.Cancelled()
-            if os.path.lexists(destination):
-                raise FileExistsError(t("dj.set_exists"))
-            os.rename(stage, destination)
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage)
-    return str(destination / "Set.m3u8")

@@ -26,7 +26,7 @@ from organizador import biblioteca, config, radar
 from organizador.ajuda import InfoDialog, TermsDialog, help_html
 from organizador import gui
 from organizador.gui import Window
-from organizador.dj_ui import ReviewDialog, SetDialog, TrackHistoryDialog
+from organizador.dj_ui import ReviewDialog, TrackHistoryDialog, TracksDialog
 from organizador.i18n import set_lang, t
 from organizador.janelas import HistoryDialog, PlanDialog
 from organizador.pipeline import DuplicateTrack, HistoryEntry, LibrarySnapshot, Options
@@ -209,15 +209,9 @@ dialog.resize(1180, 370)
 screenshot(dialog, "17-historico-musica.png")
 
 with patch.object(biblioteca, "saved_map", return_value=playlists):
-    dialog = SetDialog(opts, tracks)
-dialog.genre.setCurrentText("House")
-dialog.min_bpm.setValue(122)
-dialog.max_bpm.setValue(126)
-for selected in (tracks[7], kept, club):
-    dialog.table.item(tracks.index(selected), 0).setCheckState(Qt.Checked)
-dialog.table.setCurrentCell(tracks.index(kept), 1)
-dialog.resize(1040, 445)
-screenshot(dialog, "18-preparar-set.png")
+    dialog = TracksDialog(opts, [track for track in tracks if track.artist == kept.artist])
+dialog.resize(860, 340)
+screenshot(dialog, "18-as-minhas-faixas.png")
 
 w = window()
 sources = ["Rádio Exemplo", "Revista Exemplo", "Exemplo FM", "Guia Exemplo"]

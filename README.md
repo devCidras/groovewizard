@@ -3,7 +3,7 @@
 <h1 align="center">GrooveWizard</h1>
 
 <p align="center">
-  Organiza a tua música por género, compara cópias antes de as remover e prepara uma pen para o próximo set.<br>
+  Organiza a tua música por género, compara cópias antes de as remover e segue as notícias dos artistas que tens.<br>
   <a href="../../releases/latest"><b>Descarregar o instalador</b></a> · Windows 10/11 · Português / English · <a href="#english">English below</a>
 </p>
 
@@ -33,7 +33,7 @@ Called <i>Cratekeeper</i> up to 1.1.0; updating keeps settings, keys and history
 | **Opções** | Passos de organização, tratamento das faixas antigas e **Desligar o PC no fim**. Se ativares esta opção, no fim da organização começa uma contagem de 60 segundos que podes cancelar. Se houver avisos (por exemplo, uma faixa que não deu para ler), o PC desliga-se na mesma e os avisos ficam guardados num ficheiro, que a app indica. Se cancelares a organização ou ela parar com um erro, o PC não se desliga. Se o Windows não aceitar desligar, a app avisa-te. |
 | **Fontes online** | O MusicBrainz é grátis e não precisa de chave. Podes juntar o token grátis do [Discogs](https://www.discogs.com/settings/developers) ou, com conta Pro (paga), uma chave do [Last.fm](https://www.last.fm/api/account/create). **Verificar** testa a chave e **Limpar** remove-a. |
 | **Ferramentas** | Pastas protegidas, relatório, histórico para desfazer e quarentena. |
-| **Biblioteca DJ** | Caixa **Por rever**, importação de playlists do rekordbox, **Histórico por música** e **Preparar um set**. |
+| **Biblioteca DJ** | Caixa **Por rever**, importação de playlists do rekordbox e **Histórico por música**. |
 | **Radar DJ** | Notícias de música eletrónica e equipamento de DJ, com ligações às faixas dos artistas da tua biblioteca. |
 
 A tecla **F1** abre a ajuda em qualquer separador.
@@ -51,7 +51,6 @@ A tecla **F1** abre a ajuda em qualquer separador.
 | Rever um pack | Em **Por rever**, escolhe uma ocorrência para ver o motivo. Podes comparar cópias, corrigir artista, título ou género, ouvir a faixa seguinte ou adiar uma decisão. |
 | Saber qual das cópias uso num set | Escolhe **Importar XML do rekordbox** e abre uma exportação da coleção com as playlists. A comparação mostra as playlists de cada caminho, mesmo quando os nomes dos ficheiros são iguais. Uma contagem de zero indica que o caminho consta do XML sem playlists associadas. Um caminho ausente é identificado à parte. Atualiza o XML quando mudares as playlists ou a localização das músicas. |
 | Encontrar uma faixa que mudou de sítio | Em **Histórico por música**, pesquisa pelo nome atual ou anterior. Vês o motivo, a origem e o destino. Se a faixa ainda estiver na quarentena, **Recuperar esta faixa** repõe só essa cópia. |
-| Levar uma seleção para a cabine | Em **Preparar um set**, filtra por género e BPM e marca as faixas pela ordem de reprodução. Confere a duração e o espaço total. **Copiar set para a pen** cria uma pasta com cópias numeradas e uma playlist `Set.m3u8` com caminhos relativos. Os ficheiros ilegíveis aparecem assinalados. |
 | Acompanhar artistas e editoras | No **Radar DJ**, escreve nomes separados por vírgulas e ativa **Só os que sigo**, ou filtra por **Artistas da minha biblioteca**. Clica num cartão para abrir o artigo original. Se a notícia falar de um artista que tens, a etiqueta verde mostra as tuas faixas. Há filtros para lançamentos e sets, Portugal e equipamento. |
 
 O Radar consulta Mixmag, DJ Mag, Rádio Oxigénio e Digital DJ Tips ao abrires o separador e a cada 15 minutos enquanto a app continuar aberta. Se uma fonte estiver indisponível, podes consultar os últimos títulos guardados.
@@ -79,11 +78,11 @@ As capturas mostram a interface deste repositório com uma biblioteca de exemplo
 
 | Biblioteca DJ | Caixa Por rever |
 |---|---|
-| [![Biblioteca DJ com as quatro ferramentas](docs/14-biblioteca-dj.png)](docs/14-biblioteca-dj.png) | [![Faixas por rever e motivos sinalizados](docs/15-por-rever.png)](docs/15-por-rever.png) |
+| [![Biblioteca DJ com as três ferramentas](docs/14-biblioteca-dj.png)](docs/14-biblioteca-dj.png) | [![Faixas por rever e motivos sinalizados](docs/15-por-rever.png)](docs/15-por-rever.png) |
 | **Comparar cópias e consultar playlists** | **Pesquisar o histórico de uma música** |
 | [![Cópia para quarentena, cópia que fica e playlists do rekordbox](docs/16-comparar-repetidas.png)](docs/16-comparar-repetidas.png) | [![Histórico com origem, destino e recuperação por faixa](docs/17-historico-musica.png)](docs/17-historico-musica.png) |
-| **Preparar uma pen para um set** | **Radar DJ** |
-| [![Seleção ordenada de músicas com duração e espaço total](docs/18-preparar-set.png)](docs/18-preparar-set.png) | [![Radar DJ com filtros e uma notícia de demonstração](docs/19-radar-dj.png)](docs/19-radar-dj.png) |
+| **Radar DJ** | **Ouvir as minhas faixas de um artista** |
+| [![Radar DJ com cartões de notícias de demonstração](docs/19-radar-dj.png)](docs/19-radar-dj.png) | [![Faixas da biblioteca do artista de uma notícia](docs/18-as-minhas-faixas.png)](docs/18-as-minhas-faixas.png) |
 
 <details>
 <summary>Organização, opções e outras janelas</summary>
@@ -119,7 +118,7 @@ As capturas mostram a interface deste repositório com uma biblioteca de exemplo
 
 - Windows 10 ou 11. O instalador já inclui o Python; não é preciso instalar nada além do 7-Zip (só para `.rar`/`.7z`).
 - Espaço livre: o que os packs ocupam depois de descompactados, mais 1 GB de margem.
-- É preciso internet para atualizar as notícias do Radar DJ, procurar géneros ou capas online e verificar se há uma versão nova. A revisão de cópias, a leitura do XML, o histórico e a preparação da pen funcionam localmente.
+- É preciso internet para atualizar as notícias do Radar DJ, procurar géneros ou capas online e verificar se há uma versão nova. A revisão de cópias, a leitura do XML e o histórico funcionam localmente.
 - **Não mexe nas bases de dados do rekordbox ou do Serato** (playlists, cues, beat grids): só move ficheiros e altera tags. Depois de organizar, é preciso voltar a localizar os ficheiros no programa de DJ. O fluxo está documentado para o rekordbox; no Serato não foi testado.
 - A deteção de repetidas e a procura online são estimativas: revê a pré-visualização e, se tiveres dúvidas, a pasta `_quarentena` antes de a esvaziar.
 - O BPM das faixas sem género vem da tag; se não houver, a app tenta medi-lo no áudio. Faixas sem batida clara e M4A sem BPM na tag vão para `BPM desconhecido`.
@@ -219,7 +218,6 @@ In the preview list, select **Show duplicates only** if other actions are presen
 | Review a new pack | **DJ library → Review inbox** brings together duplicates, missing metadata and unreadable files. Listen, edit tags or choose **Defer**. Resume a deferred decision with **Show deferred → Return to inbox**. |
 | Check playlists before choosing a copy | Use **Import rekordbox XML** with a recent collection and playlist export. Each file is matched by full path. The comparison distinguishes a file listed with zero playlists from a path absent from the export. Import a fresh XML after moving tracks or updating playlists. |
 | Recover one track | In **Track history**, search its current or previous name to see its moves. Select **Restore this track** to return an available quarantined copy to its previous location. |
-| Export a set to USB | In **Prepare a set**, filter by genre and BPM, tick tracks in running order and check total duration and size. **Copy set to USB** makes a new folder with numbered copies and a relative `Set.m3u8` playlist. |
 | Follow DJ news | In **Radar DJ**, enter artists or labels separated by commas and choose **Following only**, or select **Artists in my library**. Click a card to read the original. When a story mentions an artist you have, the green label opens your tracks. Use the category filters for releases and sets, Portugal or DJ gear. |
 
 Radar DJ refreshes Mixmag, DJ Mag, Rádio Oxigénio and Digital DJ Tips every 15 minutes after you first open the tab. Artist matching is local, the app draws the covers on the cards without downloading any picture, and cached headlines remain available when a source goes offline.

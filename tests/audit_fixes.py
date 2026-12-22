@@ -1,6 +1,5 @@
 """Regression checks for the bugs found in the December 2026 audit: undo log, packs, settings, cancel and odd file names."""
 import os
-import subprocess
 import threading
 import zipfile
 from pathlib import Path
@@ -10,7 +9,7 @@ from mutagen.id3 import TCON
 from mutagen.wave import WAVE
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from organizador import biblioteca as lib, config, gui, online, pipeline as pl, radar
+from organizador import config, gui, online, pipeline as pl, radar
 from organizador.tags import search_terms
 
 
@@ -21,7 +20,7 @@ def options(root, **changes):
 
 def check_audit_fixes(tmp, make):
     base = Path(tmp) / "audit-fixes"
-    for check in (undo_log, packs, split_rar, cancelled_run, protected_target, exported_set, odd_names):
+    for check in (undo_log, packs, split_rar, cancelled_run, protected_target, odd_names):
         check(base / check.__name__, make)
     settings_and_radar(base / "settings")
     assert [search_terms(make(str(base / "terms" / "t.wav"), 1, artist, "Lazy"))[0] for artist in (
@@ -135,23 +134,6 @@ def protected_target(root, make):
     assert not asked and os.path.exists(new)
     # Once the folder is no longer protected the track is still new, so the question can be asked.
     assert pl.Organizer(options(root)).is_new(new)
-
-
-def exported_set(root, make):
-    track = make(str(root / "music" / "A.wav"), 1, "A", "T", "House")
-    usb = root / "usb"
-    usb.mkdir()
-    if os.name == "nt":  # a pen everyone can read, whatever the permissions of the temporary folder are
-        subprocess.run(["icacls", str(usb), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True)
-    opts = options(root / "music")
-    tracks = lib.catalogue(opts, threading.Event())[0]
-    folder = Path(lib.export_set(opts, [tracks[track]], usb, threading.Event(), "Set")).parent
-    assert [p.name for p in usb.iterdir()] == ["Set"]
-    if os.name == "nt":  # the set can be opened by whoever can open the pen; private permissions would lock other PCs out
-        def allowed(path):
-            listing = subprocess.run(["icacls", str(path)], capture_output=True, text=True, errors="replace").stdout
-            return {line.replace(str(path), "").split(":(")[0].strip() for line in listing.splitlines() if ":(" in line}
-        assert len(allowed(usb)) > 1 and allowed(folder) == allowed(usb), (allowed(folder), allowed(usb))
 
 
 def odd_names(root, make):

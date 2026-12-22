@@ -596,23 +596,22 @@ class Window(QMainWindow):
     def _dj_page(self):
         page = tab_page(self.tabs, "dj.library")
         columns = self._page_columns(page)
-        review, left = card(t("dj.review"), t("dj.review_hint"))
-        sets, right = card(t("dj.set"), t("dj.set_hint"))
-        columns.addWidget(review, 1)
-        columns.addWidget(sets, 1)
         self.dj_buttons = []
-        for key, layout in (("dj.review", left), ("dj.import_xml", left), ("dj.history", left), ("dj.set", right)):
-            action = QPushButton(t(key), cursor=Qt.PointingHandCursor)
+        for key, title, label in (("dj.review", "dj.review", "dj.review_open"), ("dj.import_xml", "dj.xml", "dj.import_xml"),
+                                  ("dj.history", "dj.history", "dj.history_open")):
+            tool, layout = card(t(title), t(title + "_hint"))
+            layout.addStretch()
+            action = QPushButton(t(label), cursor=Qt.PointingHandCursor)
             action.clicked.connect(lambda _, k=key: self.open_dj_tool(k))
             layout.addWidget(action)
+            columns.addWidget(tool, 1)
             self.dj_buttons.append(action)
-        left.addStretch()
-        right.addStretch()
-        page.addStretch()
+        page.setStretchFactor(columns, 0)  # as tall as the longest description, not as the window
+        page.addStretch(1)
 
     def open_dj_tool(self, key):
         from . import biblioteca
-        from .dj_ui import ReviewDialog, SetDialog, TrackHistoryDialog, import_xml_dialog, perform
+        from .dj_ui import ReviewDialog, TrackHistoryDialog, import_xml_dialog, perform
         from .pipeline import track_history
         opts, _ = self.current()
         if not os.path.isdir(opts.root) or too_broad(opts.root):
@@ -630,16 +629,14 @@ class Window(QMainWindow):
                 return
             dialog = TrackHistoryDialog(opts, entries, self)
         else:
-            review = key == "dj.review"
-            opts = replace(opts, dedupe=True) if review else opts
-            catalog = perform(self, t(key), lambda c: biblioteca.catalogue(opts, c, duplicates=review))
+            opts = replace(opts, dedupe=True)
+            catalog = perform(self, t(key), lambda c: biblioteca.catalogue(opts, c, duplicates=True))
             if catalog is None:
                 return
-            dialog = ReviewDialog(opts, catalog, self) if review else SetDialog(opts, catalog[0].values(), self)
+            dialog = ReviewDialog(opts, catalog, self)
         dialog.exec()
         dialog.deleteLater()
-        if key in ("dj.review", "dj.history"):
-            self.radar.invalidate_library()
+        self.radar.invalidate_library()
 
     # ---------- building blocks ----------
 

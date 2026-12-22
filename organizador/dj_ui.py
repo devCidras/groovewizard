@@ -1,13 +1,13 @@
-"""Desktop tools for reviewing a music library, restoring tracks and exporting sets."""
+"""Desktop tools for reviewing a music library and restoring tracks."""
 import os
 import threading
 from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout)
 
 from . import biblioteca as lib, pipeline as pl
 from .i18n import t
@@ -107,47 +107,23 @@ def search_filter(view, records, query):
         view.setCurrentCell(first, 0)
 
 
-class SetDialog(QDialog):
+class TracksDialog(QDialog):
+    """The user's own tracks by an artist in the news, to listen to."""
+
     def __init__(self, opts, tracks, parent=None):
         super().__init__(parent)
-        self.opts, self.tracks = opts, list(tracks)
+        self.tracks = sorted(tracks, key=lambda tr: (tr.artist.casefold(), tr.title.casefold(), tr.path))
         self.playlists = lib.saved_map(opts.root, lib.PLAYLIST_FILE)
-        self.selected = {}  # insertion order = running order on the USB
-        layout = _dialog(self, t("dj.set"), (1040, 650))
-        filters = QHBoxLayout()
-        self.search = QLineEdit(placeholderText=t("dj.search"))
-        filters.addWidget(self.search, 1)
-        self.genre = QComboBox()
-        self.genre.addItem(t("dj.all_genres"), "")
-        for genre in sorted({tr.genre for tr in self.tracks if tr.genre}, key=str.casefold):
-            self.genre.addItem(genre, genre)
-        filters.addWidget(self.genre)
-        self.min_bpm, self.max_bpm = QSpinBox(), QSpinBox()
-        for spin, label in ((self.min_bpm, "dj.min"), (self.max_bpm, "dj.max")):
-            filters.addWidget(QLabel(t(label)))
-            spin.setRange(0, 999)
-            spin.setSpecialValueText("—")
-            filters.addWidget(spin)
-        layout.addLayout(filters)
-        self.table = table(["dj.order", "plan.col_track", "dj.artist", "dj.genre", "dj.bpm", "dj.length"], 1)
+        layout = _dialog(self, t("dj.tracks"), (860, 460))
+        self.table = table(["plan.col_track", "dj.artist", "dj.genre", "dj.bpm", "dj.length"], 0)
         self.table.setRowCount(len(self.tracks))
         for i, tr in enumerate(self.tracks):
-            check = cell(self.table, i, 0, "")
-            if tr.exportable:
-                check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
-                check.setCheckState(Qt.Unchecked)
-            else:
-                check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                check.setText(t("dj.unreadable"))
-                check.setToolTip(t("dj.unreadable_export", name=Path(tr.path).name))
-            cell(self.table, i, 1, tr.title).setToolTip(tr.path)
-            for col, value in enumerate((tr.artist, tr.genre, f"{tr.bpm:g}" if tr.bpm else "—", duration(tr.duration)), 2):
+            for col, value in enumerate((tr.title, tr.artist, tr.genre, f"{tr.bpm:g}" if tr.bpm else "—", duration(tr.duration))):
                 cell(self.table, i, col, value)
-        self.table.setColumnWidth(0, 65)
-        self.table.setColumnWidth(2, 165)
+        self.table.setColumnWidth(1, 200)
+        self.table.setColumnWidth(3, 70)
+        self.table.setColumnWidth(4, 80)
         layout.addWidget(self.table)
-        self.total = QLabel()
-        layout.addWidget(self.total)
         self.location = QLabel(wordWrap=True, textFormat=Qt.PlainText, textInteractionFlags=Qt.TextSelectableByMouse)
         layout.addWidget(self.location)
         self.status = QLabel(wordWrap=True, textFormat=Qt.PlainText)
@@ -157,101 +133,20 @@ class SetDialog(QDialog):
         actions = QHBoxLayout()
         button(actions, "dj.play", self.play)
         button(actions, "plan.stop", self.audio.stop)
-        button(actions, "dj.measure", self.measure)
         actions.addStretch()
-        self.send = button(actions, "dj.export", self.export)
         button(actions, "btn.close", self.reject)
         layout.addLayout(actions)
-        self.table.itemChanged.connect(self.ticked)
-        self.table.currentCellChanged.connect(self.track_changed)
-        for signal in (self.search.textChanged, self.genre.currentIndexChanged, self.min_bpm.valueChanged,
-                       self.max_bpm.valueChanged):
-            signal.connect(self.filter)
-        self.update_total()
+        self.table.currentCellChanged.connect(self.changed)
+        self.table.itemDoubleClicked.connect(self.play)
+        self.table.setCurrentCell(0, 0)
 
-    def track_changed(self, *_):
+    def changed(self, *_):
         self.audio.stop()
-        i = self.table.currentRow()
-        text = ""
-        if i >= 0 and not self.table.isRowHidden(i):
-            text = self.tracks[i].path
-            if self.playlists:
-                text += "\n" + lib.playlist_description(self.playlists, text)
-        self.location.setText(text)
+        path = self.tracks[self.table.currentRow()].path
+        self.location.setText(path + ("\n" + lib.playlist_description(self.playlists, path) if self.playlists else ""))
 
-    def filter(self):
-        terms = self.search.text().casefold().split()
-        low, high, genre = self.min_bpm.value(), self.max_bpm.value(), self.genre.currentData()
-        for i, tr in enumerate(self.tracks):
-            text = (tr.path + " " + tr.artist + " " + tr.title).casefold()
-            match = (not genre or tr.genre == genre) and all(v in text for v in terms)
-            if low or high:
-                match = match and tr.bpm is not None and low <= tr.bpm <= (high or 999)
-            self.table.setRowHidden(i, not match)
-        i = self.table.currentRow()
-        if i < 0 or self.table.isRowHidden(i):
-            self.table.setCurrentCell(next((r for r in range(len(self.tracks)) if not self.table.isRowHidden(r)), -1), 1)
-            self.track_changed()
-
-    def ticked(self, item):
-        if item.column() != 0 or not self.tracks[item.row()].exportable:
-            return
-        i = item.row()
-        if item.checkState() == Qt.Checked:
-            self.selected[i] = True
-        else:
-            self.selected.pop(i, None)
-        self.table.blockSignals(True)
-        item.setText("")
-        for n, row in enumerate(self.selected, 1):
-            self.table.item(row, 0).setText(str(n))
-        self.table.blockSignals(False)
-        self.update_total()
-
-    def update_total(self):
-        tracks = [self.tracks[i] for i in self.selected]
-        self.total.setText(t("dj.total", n=len(tracks), time=duration(sum(tr.duration for tr in tracks)),
-                             mb=f"{sum(tr.stamp[0] for tr in tracks)/1048576:.1f}"))
-        self.send.setEnabled(bool(tracks))
-
-    def play(self):
-        i = self.table.currentRow()
-        if i >= 0 and not self.table.isRowHidden(i):
-            self.audio.play(self.tracks[i].path)
-
-    def measure(self):
-        paths = [tr for tr in self.tracks if tr.bpm is None and "report_unreadable" not in tr.problems]
-        def measure_missing(cancel):
-            org = pl.Organizer(self.opts, cancel=cancel)
-            result = {}
-            with pl.library_lock(org.root):
-                for tr in paths:
-                    if cancel.is_set():
-                        raise pl.Cancelled()
-                    if lib.library_file(org, tr.path) and lib.stamp(tr.path) == tr.stamp:
-                        result[tr.path] = org._measure_bpm(tr.path)
-                pl._write_json(org._bpm_cache_path, {"version": pl.BPM_CACHE_VERSION, "items": org._bpm_cache})
-            return result
-        result = perform(self, t("dj.measure"), measure_missing)
-        if result is not None:
-            for i, tr in enumerate(self.tracks):
-                if result.get(tr.path):
-                    self.tracks[i] = replace(tr, bpm=result[tr.path])
-                    self.table.item(i, 4).setText(f"{result[tr.path]:g}")
-            self.filter()
-            self.status.setText(t("dj.measured", n=sum(bool(value) for value in result.values())))
-            self.status.show()
-
-    def export(self):
-        dest = QFileDialog.getExistingDirectory(self, t("dj.pick_usb"))
-        if not dest:
-            return
-        name, ok = QInputDialog.getText(self, t("dj.export"), t("dj.set_name"), text="DJ Set")
-        if ok:
-            tracks = [self.tracks[i] for i in self.selected]
-            path = perform(self, t("dj.export"), lambda cancel: lib.export_set(self.opts, tracks, dest, cancel, name))
-            if path:
-                QMessageBox.information(self, t("dj.export"), t("dj.export_done", path=path))
+    def play(self, *_):
+        self.audio.play(self.tracks[self.table.currentRow()].path)
 
 
 class ReviewDialog(QDialog):

@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QVBoxLayout, QWidget)
 
 from . import biblioteca, config, radar
-from .dj_ui import SetDialog, button
+from .dj_ui import TracksDialog, button
 from .i18n import t
 from .noticias import Card, NewsCards, age
 from .pipeline import too_broad
@@ -217,6 +217,6 @@ class RadarPage(QWidget):
         if (opts.root, tuple(opts.protected)) != self.library_key:
             self.refresh(True)
             return
-        dialog = SetDialog(opts, [self.tracks[p] for p in self.matches[i][1]], self)
+        dialog = TracksDialog(opts, [self.tracks[p] for p in self.matches[i][1]], self)
         dialog.exec()
         dialog.deleteLater()

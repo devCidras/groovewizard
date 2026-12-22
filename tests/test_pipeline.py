@@ -2133,13 +2133,13 @@ def test_concurrent_move_and_undo_conflicts():
 
 
 def test_dj_tools():
-    from dj_tools_checks import check_dj_tools, check_catalogue_and_export_regressions
+    from dj_tools_checks import check_dj_tools, check_catalogue_regressions
     from duplicate_review_fixes import check_duplicate_review_fixes
     from history_review_fixes import check_history_fixes
     from radar_review_fixes import check_radar_review
     from radar_cards_checks import check_radar_cards
     check_dj_tools(TMP, make)
-    check_catalogue_and_export_regressions(TMP, make)
+    check_catalogue_regressions(TMP, make)
     check_history_fixes(TMP)
     check_radar_review(TMP, make)
     check_radar_cards()

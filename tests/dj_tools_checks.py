@@ -6,22 +6,21 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree.ElementTree import Element, SubElement, ElementTree
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog
 
 from organizador import biblioteca as lib, pipeline as pl, radar
-from organizador.dj_ui import ReviewDialog, SetDialog, TrackHistoryDialog, perform
+from organizador.dj_ui import ReviewDialog, TrackHistoryDialog, TracksDialog, perform
 from organizador.janelas import PlanDialog
 from organizador.radar_ui import RadarPage
 from organizador.tags import read_info
 
 
-def check_catalogue_and_export_regressions(tmp, make):
-    root = Path(tmp) / "catalogue and USB"
+def check_catalogue_regressions(tmp, make):
+    root = Path(tmp) / "catalogue"
     marker = make(str(root / "_Intro Tool.wav"), artist="Nina Kraviz")
     only_title = make(str(root / "02.wav"), title="Sunrise")
     long_name = "x" * 251 + ".wav"
-    long_path = make(str(root / long_name))
+    make(str(root / long_name))
     broken = root / "Broken.mp3"
     broken.touch()
     make(str(root / "_private" / "private.wav"))
@@ -55,35 +54,15 @@ def check_catalogue_and_export_regressions(tmp, make):
     assert saved["tracks"] == {lib.playlist_path(str(alias / Path(p).name)): ["Sunset"] for p in (marker, only_title)}
 
     app = QApplication.instance() or QApplication([])
-    bad = by_name["Broken.mp3"]
-    dialog = SetDialog(opts, [bad])
-    assert not dialog.table.item(0, 0).flags() & Qt.ItemIsUserCheckable and not dialog.send.isEnabled()
+    dialog = TracksDialog(opts, [by_name[n] for n in (Path(only_title).name, Path(marker).name, broken.name)])
+    assert [dialog.table.item(i, 1).text() for i in range(3)] == ["", "", "Nina Kraviz"]
+    dialog.table.setCurrentCell(2, 0)
+    assert dialog.location.text() == by_name["_Intro Tool.wav"].path + "\n" + lib.playlist_description(saved, by_name["_Intro Tool.wav"].path)
+    assert "Sunset" in dialog.location.text()
+    with patch.object(dialog.audio, "play") as play:
+        dialog.table.itemDoubleClicked.emit(dialog.table.item(2, 0))
+    play.assert_called_once_with(by_name["_Intro Tool.wav"].path)
     dialog.close()
-    target = Path(tmp) / "USB regressions"
-    target.mkdir()
-    try:
-        lib.export_set(opts, [by_name[long_name], bad], target, cancel)
-    except ValueError as e:
-        assert bad.path.endswith(broken.name) and broken.name in str(e)
-    else:
-        raise AssertionError("Included a known unreadable file")
-    assert not list(target.iterdir())
-    result = Path(lib.export_set(opts, [by_name[long_name]], target, cancel))
-    name = result.read_text(encoding="utf-8").splitlines()[1]
-    assert name.startswith("001 - ") and name.endswith(".wav") and len(name) == 255
-    assert (result.parent / name).read_bytes() == Path(long_path).read_bytes()
-    # A stale catalogue with the same size and mtime must not publish a corrupt copy.
-    old = Path(long_path).stat()
-    Path(long_path).write_bytes(bytes(old.st_size))
-    os.utime(long_path, ns=(old.st_atime_ns, old.st_mtime_ns))
-    try:
-        lib.export_set(opts, [by_name[long_name]], target, cancel, "Broken set")
-    except ValueError as e:
-        assert long_name in str(e)
-    else:
-        raise AssertionError("Published an unreadable copy from a stale catalogue")
-    assert {p.name for p in target.iterdir()} == {"DJ Set"}
-    assert (target / "DJ Set").samefile(result.parent)
 
 
 def check_dj_tools(tmp, make):
@@ -138,43 +117,6 @@ def check_dj_tools(tmp, make):
     edited = read_info(missing)
     assert (edited["artist"], edited["title"], edited["genre"]) == ("Artista", "Faixa", "Techno")
     assert not pl.undo_last(str(root))[1] and read_info(missing)["genre"] == ""
-
-    usb = Path(tmp) / "USB fixture"
-    usb.mkdir()
-    d = SetDialog(opts, [tracks[a], tracks[b]])
-    d.table.item(1, 0).setCheckState(Qt.Checked)
-    d.table.item(0, 0).setCheckState(Qt.Checked)
-    d.search.setText("no match")
-    assert d.table.isRowHidden(0) and list(d.selected) == [1, 0]
-    copied = Path(lib.export_set(opts, [d.tracks[i] for i in d.selected], usb, cancel, "Weekend"))
-    names = copied.read_text(encoding="utf-8").splitlines()
-    assert names == ["#EXTM3U", "001 - Café.wav", "002 - Café.wav"]
-    for name in names[1:]:
-        assert (copied.parent / name).read_bytes() == Path(a).read_bytes()
-    try:
-        lib.export_set(opts, [tracks[a]], usb, cancel, "Weekend")
-        assert False, "overwrote an existing export"
-    except FileExistsError:
-        pass
-    stop = threading.Event()
-    stop.set()
-    try:
-        lib.export_set(opts, [tracks[a]], usb, stop, "Cancelled")
-        assert False
-    except pl.Cancelled:
-        pass
-    assert {p.name for p in usb.iterdir()} == {"Weekend"}
-    assert (usb / "Weekend").samefile(copied.parent)
-    class StopDuringCopy:
-        def is_set(self):
-            return any(path.stat().st_size > 0 for path in usb.glob(".groovewizard-*/*.wav"))
-    try:
-        lib.export_set(opts, [tracks[a], tracks[b]], usb, StopDuringCopy(), "Interrupted")
-        assert False, "published a partial set"
-    except pl.Cancelled:
-        pass
-    assert {p.name for p in usb.iterdir()} == {"Weekend"}
-    d.close()
 
     org = pl.Organizer(opts)
     with pl.library_lock(str(root)):
