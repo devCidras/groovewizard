@@ -9,6 +9,7 @@ import csv
 import ctypes
 import errno
 import hashlib
+import io
 import json
 import os
 import re
@@ -45,6 +46,7 @@ for _old in ("Cratekeeper", "OrganizadorMusica"):  # names before v1.2 / v0.2
         except OSError:
             APP_DIR = _old  # in use (old version still open): keep using it, moved on a later start
 ARCHIVES = {".zip", ".rar", ".7z"}
+RAR_PART = re.compile(r"\.part(\d+)\.rar$", re.I)  # one pack split in files: 7-Zip reads the rest from the first
 # what packs bring besides music; anything else left in _entrada is kept for the user to check
 JUNK_EXT = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".txt", ".nfo", ".url", ".htm", ".html", ".m3u", ".m3u8",
             ".sfv", ".md5", ".cue", ".log", ".pdf", ".db", ".ini", ".ds_store"}
@@ -260,6 +262,21 @@ def protectable(root, dirs):
         if d and d != here and _inside(d, here) and not any(d == o or _inside(d, o) for o in own):
             out.add(d)
     return out
+
+
+def _rar_part(name):
+    """(pack, number) of 'Pack.part2.rar', else (None, 0)."""
+    m = RAR_PART.search(name)
+    return (name[:m.start()].lower(), int(m[1])) if m else (None, 0)
+
+
+def _later_parts(first):
+    """The other files of a split RAR, given its first one; [] for any other archive."""
+    folder, name = os.path.split(first)
+    pack, number = _rar_part(name)
+    if number != 1:
+        return []
+    return [os.path.join(folder, n) for n in os.listdir(folder) if _rar_part(n)[0] == pack and _rar_part(n)[1] > 1]
 
 
 def _find_7zip():
@@ -569,6 +586,8 @@ class Organizer:
             # With Only new on, the separate old-name option must not silently reorganize old tracks.
             rename_only = group is sites and self.only_new and not self.opts.organize_all
             dst_dir = os.path.dirname(p) if rename_only or self.in_place(p, g) else self.target_dir(g)
+            if self.left_alone(dst_dir):
+                continue  # headed for a protected folder: it stays as it is, so there is nothing to ask
             for name in names:  # the first one that is free
                 key = os.path.normcase(os.path.join(dst_dir, name))
                 if self.name_usable(p, dst_dir, name) and key not in planned:
@@ -650,8 +669,9 @@ class Organizer:
         return out
 
     def save_inventory(self):
-        """Runs at the end of every run, finished or not. The list only grows: every track in the library becomes
-        known, except never-seen ones still waiting for an answer or whose rename failed (asked again next time).
+        """Runs at the end of every run that was not cancelled (see _remember_moves). The list only grows: every track in
+        the library becomes known, except never-seen ones still waiting for an answer or whose rename failed (asked again
+        next time).
         Growing only means Undo, cancel or a half-done Undo can never make an old track look new."""
         paths, sizes = self.known if self.known is not None else (set(), set())
         # first save with fingerprints: every size known so far stays 'legacy' (known on its own) for good, because a
@@ -687,6 +707,15 @@ class Organizer:
         full_done = self._full_done or (self._finished and not self.only_new)
         _write_json(self._inventory_path, {"paths": sorted(paths), "sizes": sorted(sizes), "fps": sorted(fps),
                                            "legacy_sizes": sorted(legacy), "cache": cache, "full_done": full_done})
+
+    def _remember_moves(self):
+        """After a cancel: only notes where the known tracks went, so they never look new. Reads no track (quick)."""
+        inv = _read_json(self._inventory_path, None)
+        if self.known is None or not isinstance(inv, dict):
+            return
+        moved = {self._rel(dst) for dst, src in self._moved_from.items() if self._rel(src) in self.known[0]}
+        if moved:
+            _write_json(self._inventory_path, {**inv, "paths": sorted(moved.union(inv.get("paths", [])))})
 
     def _in_inbox(self, p):
         return os.path.normcase(p).startswith(os.path.normcase(os.path.join(self.root, INBOX)) + os.sep)
@@ -730,6 +759,8 @@ class Organizer:
     def move(self, src, dst_dir, name=None, *, reason=""):
         """Use a proposed name when free. Number colliding inbox tracks."""
         if self.left_alone(dst_dir):  # never into a protected folder: the track stays where it is
+            if self.is_new(src):
+                self._pending.add(os.path.normcase(src))  # not dealt with: still new once the protection is gone
             self.errors.append(t("err.protected_target", path=src))
             return None
         logged = False
@@ -853,10 +884,14 @@ class Organizer:
         for dp, dirs, files in os.walk(self.root):
             # _entrada included (packs inside packs); _quarentena, _Backup, junctions excluded
             dirs[:] = [d for d in dirs if _descend(dp, d, self.root) and not self.left_alone(os.path.join(dp, d))]
+            split = {pack for pack, number in map(_rar_part, files) if number == 1}
             for n in files:
                 p = os.path.join(dp, n)
                 if self.left_alone(p):
                     continue
+                pack, number = _rar_part(n)
+                if number > 1 and pack in split:
+                    continue  # comes out with the first file of the pack
                 aid = self._archive_id(p) if os.path.splitext(n)[1].lower() in ARCHIVES else None
                 if aid and aid not in done:
                     out.append(p)
@@ -889,7 +924,7 @@ class Organizer:
         inbox = os.path.join(self.root, INBOX)
         for i, a in enumerate(archives, 1):
             self._tick("extract", i, len(archives), os.path.basename(a))
-            stem = os.path.splitext(os.path.basename(a))[0].strip(" .")
+            stem = os.path.splitext(RAR_PART.sub(".rar", os.path.basename(a)))[0].strip(" .")
             # an archive inside a pack is extracted next to it, so the pack name still gives the genre
             parent = os.path.dirname(a) if self._in_inbox(a) else inbox
             if self.left_alone(parent):  # _entrada protected: nowhere to extract to
@@ -902,6 +937,7 @@ class Organizer:
             part = out + STAGING  # older interrupted folders are left alone, not assumed to belong to this app
             part_created = False
             try:
+                later = _later_parts(a)
                 self._extracted_archives += 1
                 if self._extracted_archives > MAX_ARCHIVES:
                     raise RuntimeError(t("err.archive_many", n=self._extracted_archives))
@@ -926,23 +962,25 @@ class Organizer:
                 self.errors.append(f"{os.path.basename(a)}: {e}")
                 continue
             self._write_log("extraido", aid or a, out, json.dumps(members, ensure_ascii=True))
-            done.add(aid or a)
+            done.update([aid or a, *filter(None, map(self._archive_id, later))])
             _write_json(os.path.join(self.data, "extraidos.json"), sorted(done))
             self.report["archives_extracted"] += 1
             if self.opts.delete_archives and self.trash(a):
                 self.report["archives_trashed"] += 1
+                for other in later:
+                    self.trash(other)
 
     def _check_archive(self, total, count, packed):
-        self._extracted_members += count
-        self._extracted_bytes += total
-        if self._extracted_members > MAX_MEMBERS:
-            raise RuntimeError(t("err.archive_many", n=self._extracted_members))
+        members, unpacked = self._extracted_members + count, self._extracted_bytes + total
+        if members > MAX_MEMBERS:
+            raise RuntimeError(t("err.archive_many", n=members))
         if packed and total > RATIO_MIN_BYTES and total / packed > MAX_RATIO:
             raise RuntimeError(t("err.archive_bomb"))
-        if self._extracted_bytes > MAX_RUN_EXTRACTED:
+        if unpacked > MAX_RUN_EXTRACTED:
             raise RuntimeError(t("err.archive_run_size"))
         if total > shutil.disk_usage(self.root).free - FREE_MARGIN:
             raise RuntimeError(t("err.no_space", gb=round(total / (1 << 30), 1)))
+        self._extracted_members, self._extracted_bytes = members, unpacked  # a refused pack doesn't use up the limits
 
     def _unzip(self, a, out):
         with zipfile.ZipFile(a) as z:
@@ -951,10 +989,15 @@ class Organizer:
             names = [os.path.normcase(os.path.normpath(i.filename.replace("/", os.sep))) for i in infos]
             if len(names) != len(set(names)):
                 raise RuntimeError(t("err.archive_names"))
+            written = set()
             for info in infos:
                 if self.cancel.is_set():
                     raise Cancelled()
-                z.extract(info, out)  # drops absolute paths and '..'
+                target = os.path.normcase(z.extract(info, out))  # drops absolute paths and '..'
+                if not info.is_dir():
+                    if target in written:  # 'Who?.wav' and 'Who_.wav' get the same name on Windows
+                        raise RuntimeError(t("err.archive_names"))
+                    written.add(target)
 
     def _un7z(self, seven, a, out):
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1646,7 +1689,9 @@ class Organizer:
             self._finished = True  # not cancelled, no crash
         finally:
             try:
-                if not (self.cancel.is_set() and not self._finished):
+                if self.cancel.is_set() and not self._finished:
+                    self._remember_moves()
+                else:
                     self.save_inventory()
             except OSError as e:
                 self.errors.append(f"{self._inventory_path}: {e}")
@@ -2019,15 +2064,18 @@ def _pending_logs(runs_dir):
 
 
 def _read_log_rows(path):
-    """Complete CSV rows from a log; a power-cut-truncated final UTF-8 character does not hide earlier work."""
+    """Complete CSV rows from a log. A last row cut short (power cut, full disk) is left out: moves, tag edits and
+    removals are logged before they happen, so that one never did."""
     with open(path, "rb") as fh:
         raw = fh.read()
+    raw = raw[:raw.rfind(b"\n") + 1]
     try:
         text = raw.decode("utf-8", "surrogatepass")
     except UnicodeDecodeError as e:
         end = raw.rfind(b"\n", 0, e.start) + 1
         text = raw[:end].decode("utf-8", "surrogatepass") if end else ""
-    return [r for r in csv.reader(text.splitlines()) if r]
+    # not splitlines(): it also breaks at U+2028 or U+0085, which Windows allows in file names
+    return [r for r in csv.reader(io.StringIO(text, newline="")) if r]
 
 
 def _failed_log_rows(rows):
@@ -2295,7 +2343,7 @@ def library_report(organizer, csv_path):
         for k in track_problems(info):
             rep[k] += 1
             rows.append((t("rep." + k), p))
-    with open(csv_path, "w", encoding="utf-8-sig", newline="") as fh:  # BOM: Excel opens accents right
+    with open(csv_path, "w", encoding="utf-8-sig", errors="replace", newline="") as fh:  # BOM: Excel opens accents right
         w = csv.writer(fh, delimiter=";")
         w.writerow((t("report.col_problem"), t("report.col_file")))
         w.writerows(sorted(rows))

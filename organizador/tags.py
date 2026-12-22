@@ -758,9 +758,12 @@ def search_terms(path):
     if not at:
         return None
     a, t = at
-    a = next((p.strip() for p in re.split(r",|&|\bfeat\b|\bft\b|\bx\b", a, flags=re.I) if p.strip()), a.strip())
+    # joins only between names, as in artists_key: 'X-Press 2', 'Lil Nas X' and 'Ft. Lauderdale' are whole names
+    joins = r",|&|[\s(\[]+(?:feat|ft|featuring)\b\.?|\s+x\s+"
+    a = next((p.strip() for p in re.split(joins, a, flags=re.I) if p.strip()), a.strip())
     t = VERSION.sub("", JUNK.sub("", t))
     t = re.sub(r"[\(\[]\s*(feat|ft)\b[^\)\]]*[\)\]]", "", t, flags=re.I).strip()
+    a, t = (s.encode("utf-8", "replace").decode() for s in (a, t))  # half an emoji in a file name can't be sent
     return (a, t) if a and t else None
 
 
