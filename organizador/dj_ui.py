@@ -4,10 +4,10 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout)
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from . import biblioteca as lib, pipeline as pl
 from .i18n import t
@@ -15,14 +15,16 @@ from .janelas import PlanDialog, TrackPlayer, _dialog, run_date
 
 
 class Job(QThread):
-    def __init__(self, fn):
-        super().__init__()
+    progress = Signal(str, int, int)
+
+    def __init__(self, fn, parent):
+        super().__init__(parent)  # destroyed with its window, never by Python's garbage collector in another thread
         self.fn, self.cancel = fn, threading.Event()
         self.value = self.error = None
 
     def run(self):
         try:
-            self.value = self.fn(self.cancel)
+            self.value = self.fn(self.cancel, lambda step, i, n, _="": self.progress.emit(step, i, n))
         except pl.Cancelled:
             pass
         except Exception as e:
@@ -34,19 +36,40 @@ class Working(QDialog):
         if self.cancellable:
             self.job.cancel.set()
             self.button.setEnabled(False)
+            self.text.setText(t("dj.cancelling"))
+            self.bar.setRange(0, 0)
+
+    def show_progress(self, step, i, n):
+        if self.job.cancel.is_set():
+            return
+        self.text.setText(t("dj.progress", step=t("step." + step), i=f"{i:,}".replace(",", " "), n=f"{n:,}".replace(",", " ")))
+        self.bar.setRange(0, n)
+        self.bar.setValue(i)
+        self.hint.setVisible(step == "review_read" and n >= 2000)
 
 
 def perform(parent, title, fn, *, cancellable=True):
-    """Run disk and XML work away from the GUI. A cancelled copy finishes cleanup before the dialog closes."""
+    """Run fn(cancel, progress) away from the GUI. A cancelled job finishes cleanup before the dialog closes."""
     dialog = Working(parent)
+    dialog.setMinimumWidth(460)
     dialog.cancellable = cancellable
     dialog.setWindowTitle(title)
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel(title + "…"))
-    dialog.job = Job(fn)
+    layout.setContentsMargins(24, 20, 24, 20)
+    layout.setSpacing(12)
+    dialog.text = QLabel(title + "…")
+    layout.addWidget(dialog.text)
+    dialog.bar = QProgressBar(textVisible=False)
+    dialog.bar.setRange(0, 0)  # moving, until there is something to count
+    layout.addWidget(dialog.bar)
+    dialog.hint = QLabel(t("dj.first_read"), objectName="hint", wordWrap=True)
+    dialog.hint.hide()
+    layout.addWidget(dialog.hint)
+    dialog.job = Job(fn, dialog)
+    dialog.job.progress.connect(dialog.show_progress)
     dialog.button = QPushButton(t("btn.cancel"))
     dialog.button.clicked.connect(dialog.reject)
-    layout.addWidget(dialog.button)
+    layout.addWidget(dialog.button, 0, Qt.AlignRight)
     dialog.button.setVisible(cancellable)
     dialog.job.finished.connect(dialog.accept)
     QTimer.singleShot(0, dialog.job.start)
@@ -62,7 +85,7 @@ def perform(parent, title, fn, *, cancellable=True):
 def import_xml_dialog(parent, root):
     filename, _ = QFileDialog.getOpenFileName(parent, t("dj.import_xml"), "", "rekordbox XML (*.xml)")
     if filename:
-        return perform(parent, t("dj.import_xml"), lambda c: lib.import_playlists(root, filename, c))
+        return perform(parent, t("dj.import_xml"), lambda c, _: lib.import_playlists(root, filename, c))
 
 
 def button(row, key, fn):
@@ -200,6 +223,8 @@ class ReviewDialog(QDialog):
                     signature += [keep, *self.tracks[keep].stamp]
                     if self.details[path].identical(self.details[keep]):
                         reason = t("plan.exact")
+                    elif self.details[path].same_size(self.details[keep]):
+                        reason = t("plan.same_size")
                 recorded = saved.get(key)
                 if kind == "dup" and isinstance(recorded, list) and len(recorded) == 5 and isinstance(recorded[2], str):
                     deferred = (recorded[:2] == signature[:2] and recorded[3:] == signature[3:]
@@ -276,7 +301,7 @@ class ReviewDialog(QDialog):
         self.load((self.tracks, self.dups, self.details, self.snapshot))
 
     def reload(self):
-        catalog = perform(self, t("dj.review"), lambda c: lib.catalogue(self.opts, c, duplicates=True))
+        catalog = perform(self, t("dj.review"), lambda c, p: lib.catalogue(self.opts, c, duplicates=True, progress=p))
         if catalog is not None:
             self.load(catalog)
         else:
@@ -298,7 +323,7 @@ class ReviewDialog(QDialog):
         form.addRow(buttons)
         if d.exec() == QDialog.Accepted:
             values = [f.text().strip() for f in fields]
-            perform(self, t("dj.edit"), lambda _: lib.edit_metadata(self.opts, tr, *values), cancellable=False)
+            perform(self, t("dj.edit"), lambda *_: lib.edit_metadata(self.opts, tr, *values), cancellable=False)
             self.reload()
 
     def compare(self):
@@ -309,6 +334,12 @@ class ReviewDialog(QDialog):
                 if kind == "dup" and not deferred and self.dups[track.path] == keep]
         if not any(p == path for _, p, _ in rows):
             return
+        copies = list(dict.fromkeys([keep, *(p for _, p, _ in rows)]))
+        read = perform(self, t("dj.compare"), lambda c, p: lib.read_copies(self.opts, self.tracks, self.details, copies, c, p))
+        if read is None:
+            return
+        self.details.update(read)
+        self.snapshot = replace(self.snapshot, digests={os.path.normcase(p): d.digest for p, d in read.items()})
         d = PlanDialog(rows, self.opts.root, self, details=self.details, quarantine_only=True)
         d.table.setCurrentCell(d.paths.index(path), 1)
         result = d.exec()
@@ -318,8 +349,8 @@ class ReviewDialog(QDialog):
         reviewed, choices = d.reviewed_duplicates(), d.keeper_choices
         if not reviewed or QMessageBox.question(self, t("dj.compare"), t("plan.quarantine_confirm", n=len(reviewed))) != QMessageBox.Yes:
             return
-        def apply(cancel):
-            org = pl.Organizer(self.opts, cancel=cancel, reviewed_duplicates=reviewed, keeper_choices=choices)
+        def apply(cancel, progress):
+            org = pl.Organizer(self.opts, progress=progress, cancel=cancel, reviewed_duplicates=reviewed, keeper_choices=choices)
             return org.run(self.snapshot, duplicates_only=True)
         result = perform(self, t("dj.compare"), apply)
         if result is not None:
@@ -384,7 +415,7 @@ class TrackHistoryDialog(QDialog):
     def restore_one(self):
         e = self.entries[self.table.currentRow()]
         if QMessageBox.question(self, t("dj.restore"), t("dj.restore_confirm", path=e.source)) == QMessageBox.Yes:
-            perform(self, t("dj.restore"), lambda _: pl.restore_track(self.opts, e), cancellable=False)
-            entries = perform(self, t("dj.history"), lambda _: pl.track_history(self.opts))
+            perform(self, t("dj.restore"), lambda *_: pl.restore_track(self.opts, e), cancellable=False)
+            entries = perform(self, t("dj.history"), lambda *_: pl.track_history(self.opts))
             if entries is not None:
                 self.load(entries)

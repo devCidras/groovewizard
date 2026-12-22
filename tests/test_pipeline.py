@@ -2138,11 +2138,13 @@ def test_dj_tools():
     from history_review_fixes import check_history_fixes
     from radar_review_fixes import check_radar_review
     from radar_cards_checks import check_radar_cards
+    from large_library_checks import check_large_library
     check_dj_tools(TMP, make)
     check_catalogue_regressions(TMP, make)
     check_history_fixes(TMP)
     check_radar_review(TMP, make)
     check_radar_cards()
+    check_large_library(TMP, make)
     check_duplicate_review_fixes(TMP, make)
 
 

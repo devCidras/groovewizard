@@ -610,6 +610,13 @@ class Window(QMainWindow):
         page.addStretch(1)
 
     def open_dj_tool(self, key):
+        self.radar.pause(True)
+        try:
+            self._open_dj_tool(key)
+        finally:
+            self.radar.pause(False)
+
+    def _open_dj_tool(self, key):
         from . import biblioteca
         from .dj_ui import ReviewDialog, TrackHistoryDialog, import_xml_dialog, perform
         from .pipeline import track_history
@@ -624,13 +631,13 @@ class Window(QMainWindow):
                 QMessageBox.information(self, t(key), t("dj.xml_loaded", name=result["xml"], n=n))
             return
         if key == "dj.history":
-            entries = perform(self, t(key), lambda _: track_history(opts))
+            entries = perform(self, t(key), lambda *_: track_history(opts))
             if entries is None:
                 return
             dialog = TrackHistoryDialog(opts, entries, self)
         else:
             opts = replace(opts, dedupe=True)
-            catalog = perform(self, t(key), lambda c: biblioteca.catalogue(opts, c, duplicates=True))
+            catalog = perform(self, t(key), lambda c, p: biblioteca.catalogue(opts, c, duplicates=True, progress=p))
             if catalog is None:
                 return
             dialog = ReviewDialog(opts, catalog, self)
@@ -871,6 +878,7 @@ class Window(QMainWindow):
                   self.btn_covers, self.btn_old_scope, self.protected, self.protect_add, self.protect_del, self.folder, self.pick_btn, self.discogs, self.lastfm,
                   self.lang_combo, *self.dj_buttons, *self._key_controls, *self.toggles.values()):
             w.setEnabled(not on)
+        self.radar.pause(on)
         for service, (check, _) in self._key_ui.items():
             check.setEnabled(not on and service not in self._checking)
         self.btn_cancel.setEnabled(on)

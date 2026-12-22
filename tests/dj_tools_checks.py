@@ -78,7 +78,9 @@ def check_dj_tools(tmp, make):
     cancel = threading.Event()
     catalog = lib.catalogue(opts, cancel, duplicates=True)
     tracks, pairs, details, snapshot = catalog
-    assert pairs == {b: a} and details[b].identical(details[a])
+    assert pairs == {b: a} and details[b].same_size(details[a]) and not details[b].identical(details[a])
+    details.update(lib.read_copies(opts, tracks, details, [a, b], cancel))  # contents are read only to compare them
+    assert details[b].identical(details[a])
     assert "report_no_genre" in tracks[missing].problems and "report_unreadable" in tracks[str(broken)].problems
 
     xml = Element("DJ_PLAYLISTS")
@@ -111,7 +113,7 @@ def check_dj_tools(tmp, make):
     assert not queue.table.isRowHidden(row)
     queue.defer()
     assert queue.table.isRowHidden(row)
-    assert perform(queue, "check", lambda _: 123) == 123
+    assert perform(queue, "check", lambda *_: 123) == 123
     queue.close()
     lib.edit_metadata(opts, tracks[missing], "Artista", "Faixa", "Techno")
     edited = read_info(missing)

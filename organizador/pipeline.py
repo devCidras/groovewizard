@@ -137,6 +137,10 @@ def has_completed_full_run(root):
     return isinstance(inv, dict) and bool(inv.get("full_done", True))
 
 
+READINGS, READINGS_VERSION = "leituras.json", 1  # bump the version when read_info() answers something new
+_READINGS_LOCK = threading.Lock()
+
+
 def _write_json(path, obj):
     """Atomic: a crash leaves the old file, never half a file."""
     tmp = path + ".tmp"
@@ -352,6 +356,11 @@ class DuplicateTrack:
     digest: bytes | None
     removable: bool
     audio: bytes | None = None  # MP3s: digest of the audio only, so copies that differ only in tags match
+    sizes: tuple = ()  # whole file and, for MP3s, audio only
+
+    def same_size(self, other):
+        """A cheap sign that two copies are identical, before their contents are read. Never enough to remove one."""
+        return any(a and a == b for a, b in zip(self.sizes, other.sizes))
 
     def identical(self, other):
         return ((self.digest is not None and self.digest == other.digest)
@@ -847,18 +856,78 @@ class Organizer:
                 if is_audio(n) and not TEMP_COPY.search(n) and not self.left_alone(p, include_unticked=include_unticked):
                     yield p
 
-    def _read_all(self, files, step):
-        """{path: info} read in parallel, cancellable."""
-        out = {}
+    def _read_all(self, files, step, *, reuse=False, remember=False, library=None):
+        """{path: info} read in parallel, cancellable.
+        remember: keep the answers on disk. reuse: also take them from there for files with the same size and time.
+        A tag editor can be told to keep a file's time, so reuse is only for lists (review, Radar) and for removals
+        whose contents are checked anyway. Preview and Organize always read the files.
+        library: every track there is, when files is only a part of it; the others are forgotten."""
+        remember = remember or reuse
+        known = self._readings() if reuse else {}
+        out, fresh = {}, {}
+
+        def read(p):
+            if not remember:
+                return read_info(p)
+            key = os.path.normcase(p)
+            try:
+                st = os.stat(p)
+                sig = [st.st_size, st.st_mtime_ns]
+                hit = known.get(key)
+                if hit and hit[:2] == sig:
+                    return dict(hit[2], artists=tuple(hit[2]["artists"]))
+                info = read_info(p)
+                span = mp3_audio_range(p)
+                info["audio_size"] = span[1] - span[0] if span else 0
+                after = os.stat(p)
+                if not info["unreadable"] and sig == [after.st_size, after.st_mtime_ns]:
+                    fresh[key] = [*sig, info]  # an unreadable file may only be busy: always try it again
+                return info
+            except OSError:
+                return read_info(p)
+
         ex = ThreadPoolExecutor(8)
+        saved, done = 0, False
         try:
-            for i, (p, info) in enumerate(zip(files, ex.map(read_info, files)), 1):
+            for i, (p, info) in enumerate(zip(files, ex.map(read, files)), 1):
                 if i % 50 == 0 or i == len(files):
                     self._tick(step, i, len(files), os.path.basename(p))
+                if len(fresh) - saved >= 2000:  # minutes of work on a hard disk: keep it even if the app is closed
+                    self._keep_readings(dict(fresh))
+                    saved = len(fresh)
                 out[p] = info
+            done = True
         finally:
             ex.shutdown(wait=True, cancel_futures=True)
+            if remember:
+                self._keep_readings(fresh, only=(library or files) if done else None)
         return out
+
+    def _readings(self):
+        saved = _read_json(os.path.join(self.data, READINGS), {})
+        items = saved.get("items") if isinstance(saved, dict) and saved.get("version") == READINGS_VERSION else None
+        return {k: v for k, v in items.items() if isinstance(v, list) and len(v) == 3 and isinstance(v[2], dict)
+                and v[2].keys() >= {"artist", "artists", "title", "genre", "duration", "audio_size"}
+                } if isinstance(items, dict) else {}
+
+    def _keep_readings(self, fresh, only=None):
+        with _READINGS_LOCK:  # the Radar reads in the background while another tool may be saving
+            items = self._readings()
+            before = len(items)
+            if only is not None:  # a complete pass: forget files that are gone
+                names = {os.path.normcase(p) for p in only}
+                items = {k: v for k, v in items.items() if k in names}
+            if not fresh and len(items) == before:
+                return
+            items.update(fresh)
+            try:
+                _write_json(os.path.join(self.data, READINGS), {"version": READINGS_VERSION, "items": items})
+            except (OSError, ValueError):
+                pass  # only a shortcut: without it the files are read again
+
+    def _check_cancel(self):
+        if self.cancel.is_set():
+            raise Cancelled()
 
     def override_key(self, p, info):
         """Online genres are remembered per track (artist + title + length), not per file name."""
@@ -882,6 +951,7 @@ class Organizer:
         done = self._done_archives()
         out = []
         for dp, dirs, files in os.walk(self.root):
+            self._check_cancel()
             # _entrada included (packs inside packs); _quarentena, _Backup, junctions excluded
             dirs[:] = [d for d in dirs if _descend(dp, d, self.root) and not self.left_alone(os.path.join(dp, d))]
             split = {pack for pack, number in map(_rar_part, files) if number == 1}
@@ -1210,12 +1280,14 @@ class Organizer:
         return os.path.dirname(k) != os.path.normcase(self.root) and not self._in_inbox(p) and not any(
             k.startswith(os.path.normcase(self.target_dir(g)) + os.sep) for g in (NO_GENRE, OTHER))
 
-    def _duplicate_details(self, infos, *, review=False):
-        """Remember both recordings in every reviewable pair, including versions with different sizes."""
+    def _duplicate_details(self, infos, *, review=False, contents=True, step="dedupe_scan"):
+        """Remember both recordings in every reviewable pair, including versions with different sizes.
+        contents=False: no file is read in full; whoever needs identical() reads that pair later."""
         self.dup_details = {}
         groups = defaultdict(set)
         for p, keep in self.dup_best.items():
             groups[keep].update((p, keep))
+        total, done = sum(map(len, groups.values())), 0
         for paths in groups.values():
             sizes = {}
             for p in paths:
@@ -1225,14 +1297,17 @@ class Organizer:
                     sizes[p] = None
             counts = Counter(sizes.values())
             for p, size in sizes.items():
-                audio = self._audio_key(p)  # first: notes size and modified time before any read
+                done += 1
+                self._tick(step, done, total, os.path.basename(p))
+                audio = self._audio_key(p) if contents else None  # first: notes size and modified time before any read
                 digest = None
-                if size is not None and (review or counts[size] > 1):
+                if contents and size is not None and (review or counts[size] > 1):
                     digest = self._file_digest(p)
                 self.dup_details[p] = DuplicateTrack(version_label(p, infos[p]), infos[p]["duration"], digest,
                                                      self._step_scope(p, self.opts.dedupe_all)
-                                                     and os.path.normcase(p) not in self._deferred_members, audio)
-        if review:
+                                                     and os.path.normcase(p) not in self._deferred_members, audio,
+                                                     (size, infos[p].get("audio_size")))
+        if review and contents:
             self.snapshot = LibrarySnapshot(self.snapshot.files,
                                             {os.path.normcase(p): d.digest for p, d in self.dup_details.items()})
 
@@ -1251,17 +1326,21 @@ class Organizer:
             path, duration = entry
             origin = self._origin(path)
             score = self._score(path, duration, infos[path]["title"], infos[path].get("format", ""))
-            try:
-                span = mp3_audio_range(path)
-                payload_size = span[1] - span[0] if span else score[3]
-            except OSError:
-                payload_size = -1
+            payload_size = infos[path].get("audio_size")
+            if payload_size is None:  # not read together with the tags
+                try:
+                    span = mp3_audio_range(path)
+                    payload_size = span[1] - span[0] if span else 0
+                except OSError:
+                    payload_size = -1
+            payload_size = payload_size or score[3]
             return (not self._step_scope(path, self.opts.dedupe_all), os.path.normcase(path) in self._deferred_members,
                     score[:3], payload_size, score[3], not self._in_inbox(origin), origin)
 
         out = []
         self.dup_best = {}
         for v in groups.values():
+            self._check_cancel()
             if len(v) > 1 and any(self._step_scope(p, self.opts.dedupe_all) for p, _ in v):
                 priorities = {p: keep_priority((p, duration)) for p, duration in v}
                 ranked = sorted(v, key=lambda entry: priorities[entry[0]], reverse=True)
@@ -1297,14 +1376,15 @@ class Organizer:
                     out.append(by_key[path])
         return out
 
-    def step_dedupe(self):
+    def step_dedupe(self, reviewed_only=False):
         # unticked tracks still count as copies (the list promised 'X goes, Y stays' even if Y was unticked),
         # they are just never the one removed (find_duplicates skips left_alone)
         kept = [p for p in self._skip_paths if not self.left_alone(p, include_unticked=True)
                 and os.path.isfile(p) and is_audio(p)]
         if self.only_new:
             self._fresh.update(os.path.normcase(p) for p in kept if self.is_new(p))
-        infos = self._read_all(list(self.audio_files()) + kept, "dedupe_scan")
+        # A reviewed removal compares the contents of both files again right before it moves one.
+        infos = self._read_all(list(self.audio_files()) + kept, "dedupe_scan", reuse=reviewed_only)
         self._audio_keys = {}  # path -> (audio digest, (size, mtime) before reading)
         losers = [p for p in self.find_duplicates(infos) if os.path.exists(p)]
         if self._reviewed_duplicates is None:
@@ -1660,7 +1740,7 @@ class Organizer:
             if duplicates_only:
                 self._fresh = self._new_tracks()
                 try:
-                    self.step_dedupe()
+                    self.step_dedupe(reviewed_only=True)
                 finally:
                     if self._log:
                         self._log.close()
@@ -1712,6 +1792,7 @@ class Organizer:
         out = {("only_new", self.only_new)}  # another window finishing a first organize changes what Organize does
         tracks = self.audio_files(include_unticked=True) if files is None else files
         for p in list(tracks) + self.pending_archives():
+            self._check_cancel()
             try:
                 st = os.stat(p)
                 out.add((os.path.normcase(p), st.st_size, st.st_mtime_ns))
@@ -1721,7 +1802,12 @@ class Organizer:
 
     def _new_tracks(self):
         """'Only new tracks': the never-seen tracks outside _entrada (before the first run: none)."""
-        return {os.path.normcase(p) for p in self.audio_files() if self.is_new(p)} if self.only_new else set()
+        new = set()
+        for p in self.audio_files() if self.only_new else ():
+            self._check_cancel()
+            if self.is_new(p):
+                new.add(os.path.normcase(p))
+        return new
 
     def _preview(self):
         """Counts for the summary, and self.plan: one row per track that will change, for the review list
@@ -1733,7 +1819,7 @@ class Organizer:
         self._fresh = self._new_tracks()
         files = list(self.audio_files())
         self.snapshot = self.library_snapshot(None if self._skip else files)
-        infos = self._read_all(files, "preview")  # all of them: duplicates are looked for in the whole library
+        infos = self._read_all(files, "preview", remember=True)  # all of them: duplicates are looked for in the whole library
         inbox_names, outside, sites = self.rename_plan(
             [p for p in files if self._step_scope(p, self.opts.organize_all) or self.opts.site_names], infos)
         move_targets = set()
@@ -1789,7 +1875,7 @@ class Organizer:
             self._load_deferred()
             dups = self.find_duplicates(infos)
             self._audio_keys = {}
-            self._duplicate_details(infos, review=True)
+            self._duplicate_details(infos, review=True, step="preview")
             rep["dups_pending"] = len(dups)
             self.plan += [("dup", p, self.dup_best[p]) for p in dups]
         if self.opts.bpm_folders:

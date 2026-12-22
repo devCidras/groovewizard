@@ -12,7 +12,7 @@ from . import biblioteca, config, radar
 from .dj_ui import TracksDialog, button
 from .i18n import t
 from .noticias import Card, NewsCards, age
-from .pipeline import too_broad
+from .pipeline import Cancelled, too_broad
 
 
 def chip(row, key, checked=False):
@@ -37,6 +37,8 @@ class RadarPage(QWidget):
         self.tracks, self.index = {}, {}
         self.last_attempt = self.last_index = 0
         self.index_error = ""
+        self.paused = False
+        self.stop_index = threading.Event()
         self.matches = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 12, 0, 2)
@@ -89,8 +91,17 @@ class RadarPage(QWidget):
         self.library_key = None
         self.tracks, self.index = {}, {}
         self.last_index = 0
+        self.stop_index.set()
         if self.isVisible():
             self.render()
+            QTimer.singleShot(0, self.refresh)
+
+    def pause(self, on):
+        """Reading the library here at the same time makes every other tool wait for the disk."""
+        self.paused = on
+        if on:
+            self.stop_index.set()
+        elif self.isVisible():
             QTimer.singleShot(0, self.refresh)
 
     def background(self, callback, signal):
@@ -119,14 +130,15 @@ class RadarPage(QWidget):
         if key != self.library_key:
             self.tracks, self.index = {}, {}
             self.library_key, self.last_index, self.index_error = key, 0, ""
-        if (not self.indexing and os.path.isdir(opts.root) and not too_broad(opts.root)
+        if (not self.indexing and not self.paused and os.path.isdir(opts.root) and not too_broad(opts.root)
                 and (force or not self.last_index or now - self.last_index >= radar.INTERVAL - 2)):
             previous = self.tracks
             self.indexing = True
             self.last_index = now
             generation = self.generation
+            stop = self.stop_index = threading.Event()
             def lookup():
-                tracks = biblioteca.catalogue(opts, threading.Event(), previous=previous, background_index=True)[0]
+                tracks = biblioteca.catalogue(opts, stop, previous=previous, background_index=True)[0]
                 return key, generation, tracks, radar.artist_index(tracks.values())
             self.background(lookup, self.indexed)
         self.render()
@@ -142,7 +154,11 @@ class RadarPage(QWidget):
 
     def index_ready(self, result):
         self.indexing = False
-        if isinstance(result, Exception):
+        if isinstance(result, Cancelled):
+            self.last_index = 0
+            if self.isVisible():
+                self.refresh()
+        elif isinstance(result, Exception):
             self.index_error = str(result)
         elif result[:2] == (self.library_key, self.generation):
             _, _, self.tracks, self.index = result
@@ -217,6 +233,6 @@ class RadarPage(QWidget):
         if (opts.root, tuple(opts.protected)) != self.library_key:
             self.refresh(True)
             return
-        dialog = TracksDialog(opts, [self.tracks[p] for p in self.matches[i][1]], self)
+        dialog = TracksDialog(opts, biblioteca.with_measured_bpm(opts, [self.tracks[p] for p in self.matches[i][1]]), self)
         dialog.exec()
         dialog.deleteLater()

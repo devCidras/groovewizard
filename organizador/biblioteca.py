@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -47,18 +47,26 @@ class Track:
     artists: tuple = ()
 
 
-def catalogue(opts, cancel, duplicates=False, previous=None, *, background_index=False):
+def catalogue(opts, cancel, duplicates=False, previous=None, *, background_index=False, progress=lambda *_: None):
     """Interactive reviews use an exclusive snapshot. The Radar only reads and discards moved/changed tracks."""
-    org = pl.Organizer(opts, cancel=cancel)
+    org = pl.Organizer(opts, progress=progress, cancel=cancel)
     if background_index and duplicates:
         raise ValueError("Duplicate review requires a locked snapshot")
     with nullcontext() if background_index else pl.library_lock(org.root):
-        files = [p for p in org.audio_files() if library_file(org, p)]
+        files, folders = [], {}
+        for p in org.audio_files():  # already leaves out protected and '_' folders; what is left to refuse are links
+            if cancel.is_set():
+                raise pl.Cancelled()
+            folder = os.path.dirname(p)
+            if folder not in folders:
+                folders[folder] = pl._direct_library_path(org.root, folder, org.resolved_root)
+            if folders[folder] and not os.path.islink(p):
+                files.append(p)
         snapshot = org.library_snapshot()
         stamps = {v[0]: v[1:] for v in snapshot.files if len(v) == 3}
         tracks = {p: previous[p] for p in files if previous and not duplicates and p in previous
                   and previous[p].stamp == stamps.get(os.path.normcase(p))}
-        infos = org._read_all([p for p in files if p not in tracks], "report")
+        infos = org._read_all([p for p in files if p not in tracks], "review_read", reuse=True, library=files)
         for path, info in infos.items():
             if cancel.is_set():
                 raise pl.Cancelled()
@@ -70,10 +78,7 @@ def catalogue(opts, cancel, duplicates=False, previous=None, *, background_index
             artist = info["artist"].strip() or inferred_artist
             title = info["title"].strip() or inferred_title
             genre = info["genre"] if normalize_genre(info["genre"]) else org.plan_genre(path, info)
-            bpm = info["bpm"]
-            if not bpm and org._bpm_cache:
-                bpm = org._cached_bpm(path)[1]
-            tracks[path] = Track(path, artist, title, genre, bpm, info["duration"], identity, tuple(problems),
+            tracks[path] = Track(path, artist, title, genre, info["bpm"], info["duration"], identity, tuple(problems),
                                  info["artist"], info["title"], info["genre"], info["artists"])
         if background_index:
             for path, track in list(tracks.items()):
@@ -88,9 +93,28 @@ def catalogue(opts, cancel, duplicates=False, previous=None, *, background_index
             org._load_deferred()
             org.find_duplicates(infos, include_deferred=True)
             org.snapshot = snapshot
-            org._duplicate_details(infos, review=True)
-            snapshot = org.snapshot
+            org._duplicate_details(infos, review=True, contents=False, step="review_compare")
     return tracks, org.dup_best, org.dup_details, snapshot
+
+
+def read_copies(opts, tracks, details, paths, cancel, progress=lambda *_: None):
+    """The details of these copies with their contents read, which is what tells identical files from similar ones."""
+    org = pl.Organizer(opts, cancel=cancel)
+    out = {}
+    with pl.library_lock(org.root):
+        for i, path in enumerate(paths, 1):
+            progress("review_hash", i, len(paths), os.path.basename(path))
+            if not library_file(org, path) or stamp(path) != tracks[path].stamp:
+                raise ValueError(t("plan.stale"))
+            out[path] = details[path] if details[path].digest else replace(
+                details[path], audio=org._audio_key(path), digest=org._file_digest(path))
+    return out
+
+
+def with_measured_bpm(opts, tracks):
+    """Tracks without a BPM tag take the value the app measured before, if there is one."""
+    org = pl.Organizer(opts)
+    return [tr if tr.bpm else replace(tr, bpm=org._cached_bpm(tr.path)[1]) for tr in tracks]
 
 
 def edit_metadata(opts, track, artist, title, genre):

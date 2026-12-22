@@ -46,6 +46,7 @@ def check_radar_review(tmp, make):
     # Hold the real audio file open inside a background scan. A foreground preview and
     # rename must both succeed, and the old index entry must be discarded afterwards.
     acquired, resume = threading.Event(), threading.Event()
+    os.remove(os.path.join(pl.data_dir_for(str(root)), pl.READINGS))  # so that the scan has to open the file again
 
     @contextmanager
     def hold_first_open(path, *args, **kwargs):
