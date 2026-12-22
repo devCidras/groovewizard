@@ -1,12 +1,14 @@
 """Regression checks for the bugs found in the December 2026 audit: undo log, packs, settings, cancel and odd file names."""
 import os
 import threading
+import time
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from mutagen.id3 import TCON
 from mutagen.wave import WAVE
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from organizador import config, gui, online, pipeline as pl, radar
@@ -23,6 +25,7 @@ def check_audit_fixes(tmp, make):
     for check in (undo_log, packs, split_rar, cancelled_run, protected_target, odd_names):
         check(base / check.__name__, make)
     settings_and_radar(base / "settings")
+    slow_thread_end(base / "slow end", make)
     assert [search_terms(make(str(base / "terms" / "t.wav"), 1, artist, "Lazy"))[0] for artist in (
         "X-Press 2", "Lil Nas X", "Ft. Lauderdale", "Fisher x Chris Lake", "A (feat. B)", "A ft. B", "A & B")
         ] == ["X-Press 2", "Lil Nas X", "Ft. Lauderdale", "Fisher", "A", "A", "A"]
@@ -134,6 +137,31 @@ def protected_target(root, make):
     assert not asked and os.path.exists(new)
     # Once the folder is no longer protected the track is still new, so the question can be asked.
     assert pl.Organizer(options(root)).is_new(new)
+
+
+def slow_thread_end(root, make):
+    """Qt says "finished" while the thread is still closing. Dropping it at that moment aborted the whole app, now and then."""
+    app = QApplication.instance() or QApplication([])
+    ended = []
+
+    class SlowEnd(QThread):
+        def start(self):
+            self.finished.connect(lambda: (time.sleep(.3), ended.append(True)), Qt.DirectConnection)  # in the thread itself
+            super().start()
+
+    make(str(root / "_entrada" / "Fresh.wav"), 1, "A", "Fresh", "Techno")
+    with patch.object(gui, "QThread", SlowEnd):
+        window = gui.Window()
+        window.folder.setText(str(root))
+        for _ in range(2):  # the second run needs the first one to be really over
+            ended.clear()
+            window.btn_preview.click()
+            limit = time.time() + 20
+            while window.thread is not None and time.time() < limit:
+                app.processEvents()
+                time.sleep(.005)
+            assert window.thread is None and ended, "the window let go of a thread that was still running"
+        window.close()
 
 
 def odd_names(root, make):

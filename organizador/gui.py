@@ -1105,9 +1105,8 @@ class Window(QMainWindow):
             self.log.appendPlainText(t("shut.cancelled"))
 
     def _thread_done(self):
-        thread = self.thread
+        self.thread.wait()  # "finished" arrives a moment before the thread really ends: dropping it then aborts the app
         self.thread = self.worker = None  # the worker deletes itself when its thread ends (connected in start)
-        thread.deleteLater()
         self.busy(False)
 
     def on_finished(self, kind, rep, errs):
