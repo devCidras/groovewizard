@@ -864,8 +864,7 @@ class Window(QMainWindow):
         changed_keys = {name: value for name, value in keys.items() if value != self._saved_keys[name]}
         if changed_opts or changed_keys:
             # Two open windows can edit different settings. Merge only edits made in this window.
-            stored_opts, stored_keys = config.load()
-            if config.save(replace(stored_opts, **changed_opts), stored_keys | changed_keys):
+            if config.save(changed_opts, changed_keys):
                 self._saved_options, self._saved_keys = values, keys
         return opts, keys
 
@@ -1082,7 +1081,7 @@ class Window(QMainWindow):
         if errs:
             path = os.path.join(data_dir_for(self.folder.text()), "avisos.txt")
             try:
-                with open(path, "w", encoding="utf-8") as fh:
+                with open(path, "w", encoding="utf-8", errors="replace") as fh:
                     fh.write("\n".join(errs) + "\n")
                 note = "\n\n" + t("shut.warnings", n=len(errs), path=path)
             except OSError:
@@ -1168,6 +1167,8 @@ class Window(QMainWindow):
             os.startfile(path)
 
     def on_failed(self, msg, cancelled):
+        if self.worker and self.worker.kind in ("run", "duplicates", "undo"):
+            self.radar.invalidate_library()  # part of the files may have moved already
         if self.current_row is not None:
             self.current_row.set("cancelled" if cancelled else "error")
         self._status_key = "status.cancelled" if cancelled else "status.stopped"
@@ -1203,7 +1204,7 @@ def log_crash(text):
     path = os.path.join(APP_DIR, "erros.log")
     try:
         os.makedirs(APP_DIR, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as fh:
+        with open(path, "a", encoding="utf-8", errors="replace") as fh:
             fh.write(f"\n=== {datetime.datetime.now():%Y-%m-%d %H:%M:%S} v{__version__}\n{text}")
     except OSError:
         pass
@@ -1248,10 +1249,8 @@ def first_run():
         return False
     config.put("idioma", lang())
     config.put("termos_aceites", termos.VERSION)
-    opts, keys = config.load()
     if not config.get("opcoes"):  # brand-new install: folder names follow the chosen language
-        opts.folder_lang = lang()
-        config.save(opts, keys)
+        config.save({"folder_lang": lang()}, {})
     return True
 
 

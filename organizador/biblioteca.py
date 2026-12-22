@@ -4,7 +4,7 @@ import ntpath
 import re
 import shutil
 import sys
-import tempfile
+import uuid
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from contextlib import nullcontext
@@ -227,7 +227,9 @@ def export_set(opts, selection, target, cancel, name="DJ Set"):
         if sum(track.stamp[0] for track in tracks) > shutil.disk_usage(target).free:
             raise ValueError(t("dj.space"))
         # A private staging folder also prevents an incomplete playlist appearing after unplugging a drive.
-        stage = Path(tempfile.mkdtemp(prefix=".groovewizard-", dir=target))
+        # not mkdtemp(): on an NTFS pen its private permissions would keep other PCs from opening the set
+        stage = target / f".groovewizard-{uuid.uuid4().hex}"
+        stage.mkdir()
         try:
             entries = ["#EXTM3U"]
             for i, track in enumerate(tracks, 1):

@@ -54,7 +54,10 @@ def parse_feed(data, source):
     for item in root.findall("channel/item")[:100]:
         title = plain_text(item.findtext("title"))
         url = (item.findtext("link") or "").strip()
-        parts = urlsplit(url)
+        try:
+            parts = urlsplit(url)
+        except ValueError:  # one malformed link must not lose the whole feed
+            continue
         if not title or parts.scheme not in ("http", "https") or not parts.hostname:
             continue
         date = item.findtext("pubDate") or item.findtext("{http://purl.org/dc/elements/1.1/}date") or ""

@@ -8,7 +8,7 @@ import base64
 import ctypes
 import json
 import os
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 
 from .pipeline import APP_DIR, Options
 
@@ -88,7 +88,10 @@ def _keep(name, value):
 
 
 def load():
-    cfg = _read() or {}
+    return _parse(_read() or {})
+
+
+def _parse(cfg):
     defaults = Options()
     known = {f.name: getattr(defaults, f.name) for f in fields(Options)}
     saved = cfg.get("opcoes") if isinstance(cfg.get("opcoes"), dict) else {}
@@ -100,10 +103,14 @@ def load():
     return opts, {k: _open_sealed(v, k) for k, v in keys.items() if isinstance(v, str)}
 
 
-def save(opts, keys):
+def save(changed_opts, changed_keys):
+    """Merges these edits into the stored settings, all from one read: a config locked for a moment must never be taken
+    for an empty one (the folder, the protected folders and the keys would be lost)."""
     cfg = _read()
     if cfg is None:
         return False  # do not replace a temporarily unreadable config with defaults
+    opts, keys = _parse(cfg)
+    opts, keys = replace(opts, **changed_opts), keys | changed_keys
     for k, v in keys.items():
         if v:
             _UNREADABLE.pop(k, None)  # replaced by a new key: the old unreadable one is gone for good

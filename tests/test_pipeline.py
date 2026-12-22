@@ -2144,6 +2144,11 @@ def test_dj_tools():
     check_duplicate_review_fixes(TMP, make)
 
 
+def test_audit_fixes():
+    from audit_fixes import check_audit_fixes
+    check_audit_fixes(TMP, make)
+
+
 def test_genre_spelling_preview_and_undo():
     root = os.path.join(TMP, "genre-spelling")
     electro = make(os.path.join(root, "Dance & Mainstage", "Electro", "Electro.wav"),
@@ -2524,6 +2529,7 @@ if __name__ == "__main__":
         test_deep_audit_regressions()
         test_concurrent_move_and_undo_conflicts()
         test_dj_tools()
+        test_audit_fixes()
         print("ok")
     finally:
         if os.environ.get("GROOVEWIZARD_TEST_TMP"):
