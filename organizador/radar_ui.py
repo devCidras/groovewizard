@@ -6,12 +6,19 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QVBoxLayout, QWidget)
 
 from . import biblioteca, config, radar
-from .dj_ui import SetDialog, button, cell, table
+from .dj_ui import SetDialog, button
 from .i18n import t
+from .noticias import Card, NewsCards, age
 from .pipeline import too_broad
+
+
+def chip(row, key, checked=False):
+    b = QPushButton(t(key), objectName="chip", cursor=Qt.PointingHandCursor, checkable=True, checked=checked)
+    row.addWidget(b)
+    return b
 
 
 class RadarPage(QWidget):
@@ -32,40 +39,38 @@ class RadarPage(QWidget):
         self.index_error = ""
         self.matches = []
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 12, 0, 2)
+        layout.setSpacing(10)
         filters = QHBoxLayout()
-        self.category = QComboBox()
-        for key in ("all", "music", "portugal", "tech"):
-            self.category.addItem(t("dj.cat."+key), key)
-        filters.addWidget(self.category)
-        self.city = QLineEdit(placeholderText=t("dj.city"))
-        filters.addWidget(self.city)
-        self.mine = QCheckBox(t("dj.my_artists"))
-        filters.addWidget(self.mine)
+        self.categories = {key: chip(filters, "dj.cat."+key, key == "all") for key in ("all", "music", "portugal", "tech")}
+        group = QButtonGroup(self)  # one category at a time
+        for b in self.categories.values():
+            group.addButton(b)
+        filters.addStretch()
         self.refresh_btn = button(filters, "dj.refresh", lambda: self.refresh(True))
+        self.refresh_btn.setObjectName("chip")
         layout.addLayout(filters)
         follows = QHBoxLayout()
-        self.follow = QLineEdit(config.get("radar_follow", ""), placeholderText=t("dj.follow"))
-        follows.addWidget(self.follow)
-        self.follow_only = QCheckBox(t("dj.follow_only"))
-        follows.addWidget(self.follow_only)
+        self.mine = chip(follows, "dj.my_artists")
+        self.follow_only = chip(follows, "dj.follow_only")
+        self.follow = QLineEdit(config.get("radar_follow", ""), placeholderText=t("dj.follow"),
+                                objectName="compact")
+        follows.addWidget(self.follow, 3)
+        self.city = QLineEdit(placeholderText=t("dj.city"), objectName="compact")
+        follows.addWidget(self.city, 1)
         layout.addLayout(follows)
-        self.table = table(["dj.date", "dj.source", "dj.news", "dj.artist"], 2)
-        self.table.setColumnWidth(0, 145)
-        layout.addWidget(self.table)
-        self.headline = QLabel(wordWrap=True, textFormat=Qt.PlainText)
-        layout.addWidget(self.headline)
-        row = QHBoxLayout()
-        self.open = button(row, "dj.open_news", self.open_article)
-        self.local = button(row, "dj.my_tracks", self.open_tracks)
-        row.addStretch()
-        layout.addLayout(row)
+        self.news = NewsCards()
+        layout.addWidget(self.news, 1)
+        self.empty = QLabel(t("dj.no_news"), objectName="subtitle", alignment=Qt.AlignCenter)
+        layout.addWidget(self.empty, 1)
         self.status = QLabel(wordWrap=True, objectName="hint", textFormat=Qt.PlainText)
         layout.addWidget(self.status)
         self.downloaded.connect(self.news_ready)
         self.indexed.connect(self.index_ready)
-        self.table.currentCellChanged.connect(self.selected)
-        self.table.itemDoubleClicked.connect(self.open_article)
-        for signal in (self.category.currentIndexChanged, self.city.textChanged, self.mine.toggled,
+        self.news.opened.connect(self.open_article)
+        self.news.tracks_wanted.connect(self.open_tracks)
+        self.news.menu_wanted.connect(self.open_menu)
+        for signal in (group.buttonClicked, self.city.textChanged, self.mine.toggled,
                        self.follow.textChanged, self.follow_only.toggled):
             signal.connect(self.render)
         self.follow.editingFinished.connect(lambda: config.put("radar_follow", self.follow.text()))
@@ -147,15 +152,15 @@ class RadarPage(QWidget):
             self.refresh()
         self.render()
 
-    def render(self):
-        current = self.table.currentRow()
+    def render(self, *_):
+        current = self.news.currentRow()
         url = self.matches[current][0]["url"] if 0 <= current < len(self.matches) else ""
         by_url = {}
         for batch in self.cache.values():
             for a in batch["articles"]:
                 by_url[a["url"]] = a
         follows = {radar.words(v) for v in self.follow.text().split(",") if v.strip()}
-        category = self.category.currentData()
+        category = next(key for key, b in self.categories.items() if b.isChecked())
         city = radar.words(self.city.text())
         self.city.setVisible(category == "portugal")
         lengths = {len(k.split()) for k in self.index}
@@ -174,20 +179,15 @@ class RadarPage(QWidget):
                 continue
             paths = sorted({p for name in names for p in self.index[name]})
             self.matches.append((a, paths))
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(self.matches))
-        selected = 0
-        for i, (a, paths) in enumerate(self.matches):
-            if a["url"] == url:
-                selected = i
-            date = datetime.fromtimestamp(a["date"]).strftime("%d/%m/%Y %H:%M") if a["date"] else "—"
+        cards = []
+        for a, paths in self.matches:
             artists = ", ".join(sorted({artist for p in paths
                                         for artist in (self.tracks[p].artists or (self.tracks[p].artist,))}))
-            for col, v in enumerate((date, a["source"], a["title"], artists)):
-                cell(self.table, i, col, v)
-        self.table.blockSignals(False)
-        self.table.setCurrentCell(selected if self.matches else -1, 2)
-        self.selected()
+            cards.append(Card(a["url"], a["title"], a.get("summary", ""), a["source"], age(a["date"]),
+                              t("dj.in_library", artists=artists, n=len(paths)) if paths else ""))
+        self.news.show_cards(cards, next((i for i, card in enumerate(cards) if card.url == url), 0 if cards else -1))
+        self.news.setVisible(bool(cards))
+        self.empty.setVisible(not cards)
         info = []
         if self.downloading:
             info.append(t("dj.fetching"))
@@ -202,25 +202,21 @@ class RadarPage(QWidget):
             info.append(self.index_error)
         self.status.setText(" · ".join(info))
 
-    def selected(self, *_):
-        i = self.table.currentRow()
-        entry = self.matches[i] if 0 <= i < len(self.matches) else None
-        self.headline.setText(entry[0]["title"] if entry else t("dj.no_news"))
-        self.open.setEnabled(bool(entry))
-        self.local.setEnabled(bool(entry and entry[1]))
+    def open_menu(self, i, position):
+        menu = QMenu(self)
+        menu.addAction(t("dj.open_news"), lambda: self.open_article(i))
+        menu.addAction(t("dj.my_tracks"), lambda: self.open_tracks(i)).setEnabled(bool(self.matches[i][1]))
+        menu.exec(position)
+        menu.deleteLater()
 
-    def open_article(self, *_):
-        i = self.table.currentRow()
-        if i >= 0:
-            QDesktopServices.openUrl(QUrl(self.matches[i][0]["url"]))
+    def open_article(self, i):
+        QDesktopServices.openUrl(QUrl(self.matches[i][0]["url"]))
 
-    def open_tracks(self):
+    def open_tracks(self, i):
         opts = self.get_opts()
         if (opts.root, tuple(opts.protected)) != self.library_key:
             self.refresh(True)
             return
-        i = self.table.currentRow()
-        if i >= 0:
-            dialog = SetDialog(opts, [self.tracks[p] for p in self.matches[i][1]], self)
-            dialog.exec()
-            dialog.deleteLater()
+        dialog = SetDialog(opts, [self.tracks[p] for p in self.matches[i][1]], self)
+        dialog.exec()
+        dialog.deleteLater()

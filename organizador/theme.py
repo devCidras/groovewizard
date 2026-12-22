@@ -86,6 +86,11 @@ QPushButton#primary:focus, QPushButton#ghost:focus {{ border: 2px solid #AB9BF5;
 QPushButton#review {{ background: #35304F; color: #DED7FF; }}
 QPushButton#primary:disabled {{ background: #1E4D33; color: #6B8F7A; }}
 QPushButton#danger {{ color: {C['danger']}; }}
+QLineEdit#compact {{ padding: 5px 12px; }}
+QPushButton#chip {{ background: transparent; color: {C['fg_muted']}; border-radius: 16px; padding: 5px 14px; min-height: 20px; }}
+QPushButton#chip:hover {{ background: {C['muted']}; color: {C['fg']}; }}
+QPushButton#chip:checked {{ background: {C['fg']}; color: {C['on_accent']}; border-color: {C['fg']}; }}
+QPushButton#chip:focus {{ border-color: {C['accent']}; }}
 QPushButton#ghost {{ background: transparent; border: none; color: {C['fg_muted']}; padding: 6px 8px; }}
 QPushButton#ghost:hover {{ color: {C['fg']}; }}
 
@@ -107,6 +112,7 @@ QListWidget, QTableWidget {{
     selection-background-color: {C['secondary']}; outline: none;
 }}
 QListWidget::item {{ padding: 4px 6px; }}
+QListWidget#news, QListWidget#news:focus {{ background: transparent; border: none; }}
 QListWidget:focus, QTableWidget:focus {{ border: 1px solid {C['secondary_hover']}; }}
 QHeaderView::section {{ background: {C['muted']}; color: {C['fg_muted']}; border: none; padding: 6px 8px; font-weight: 600; }}
 QListWidget::indicator, QTableWidget::indicator {{ width: 16px; height: 16px; border-radius: 4px; border: 1px solid {C['fg_muted']}; background: {C['muted']}; }}

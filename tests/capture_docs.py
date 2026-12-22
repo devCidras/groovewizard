@@ -220,7 +220,7 @@ dialog.resize(1040, 445)
 screenshot(dialog, "18-preparar-set.png")
 
 w = window()
-source = "Exemplo"
+sources = ["Rádio Exemplo", "Revista Exemplo", "Exemplo FM", "Guia Exemplo"]
 updated = datetime(2026, 11, 25, 19, 15).timestamp()
 headlines = [
     "Nora Vale apresenta o EP Maré Alta no Porto",
@@ -229,12 +229,16 @@ headlines = [
     "Workshop em Lisboa explora a mistura harmónica",
     "Como preparar playlists para um set de abertura",
 ]
-articles = [{"title": title, "text": radar.words(title), "source": source, "date": int(updated - i * 3600),
-             "url": f"https://example.invalid/noticias/{i}", "groups": []} for i, title in enumerate(headlines)]
+summaries = ["Quatro faixas novas e uma versão longa para a pista.", "Duas horas de techno melódico ao ar livre.",
+             "As versões chegam em janeiro, em vinil e em digital.", "A sessão é gratuita e tem lugares limitados.",
+             "Como escolher as primeiras faixas e deixar espaço para quem toca a seguir."]
+articles = [{"title": title, "text": radar.words(title), "source": sources[i % 4], "date": int(updated - i * 5000 - 1500),
+             "summary": summaries[i], "url": f"https://example.invalid/noticias/{i}", "groups": []}
+            for i, title in enumerate(headlines)]
 w.radar.library_key = ROOT, tuple()
 w.radar.index_ready((w.radar.library_key, w.radar.generation, catalogue, radar.artist_index(tracks)))
-w.radar.news_ready(({source: {"updated": updated, "articles": articles}}, []))
-with patch.object(w.radar, "refresh", return_value=None):
+with patch.object(w.radar, "refresh", return_value=None), patch("organizador.noticias.time.time", return_value=updated):
+    w.radar.news_ready(({"": {"updated": updated, "articles": articles}}, []))
     w.tabs.setCurrentWidget(w.radar)
     screenshot(w, "19-radar-dj.png")
 print(f"Saved screenshots to {OUT}")

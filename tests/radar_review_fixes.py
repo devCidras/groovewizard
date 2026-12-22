@@ -38,8 +38,8 @@ def check_radar_review(tmp, make):
     page.tracks, page.index = tracks, index
     page.news_ready(({"DJ Mag": {"articles": radar.parse_feed(rss, "DJ Mag"), "updated": 1}}, []))
     page.mine.setChecked(True)
-    assert page.matches[0][1] == [both] and page.local.isEnabled()
-    credits = page.table.item(0, 3).text()
+    assert page.matches[0][1] == [both]
+    credits = page.news.cards[0].note
     assert "DJ Stingray" in credits and "Helena Hauff" in credits
     page.close()
 

@@ -36,6 +36,13 @@ def plain_text(text):
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", text or "")).split())
 
 
+def teaser(text):
+    """The feed's own summary, without the "read more" sentence that some sites add to the end."""
+    text = re.sub(r"\s*(?:Continue reading\s*(?:\.{3}|…)?|O conteúdo .+ aparece primeiro em .+|The post .+ appeared first on .+)$",
+                  "", text)
+    return re.sub(r"\s*\[(?:…|\.{3})\]$", "…", text)[:300]
+
+
 def in_portugal(text, city=""):
     """Match normalized news text and city names, including English names from international feeds."""
     location = re.sub(r"\bporto alegre\b", " ", text)
@@ -75,7 +82,8 @@ def parse_feed(data, source):
             seconds = (published - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()
             if 0 < seconds < 4102444800:
                 timestamp = int(seconds)
-        summary = plain_text(item.findtext("description"))[:1000]
+        description = plain_text(item.findtext("description"))
+        summary = description[:1000]
         keywords = " ".join(c.text or "" for c in item.findall("category"))
         text = words(" ".join((title, summary, keywords)))
         tokens = set(text.split())
@@ -89,7 +97,8 @@ def parse_feed(data, source):
         if tokens.intersection({"album", "ep", "remix", "remixes", "set", "sets", "mix", "mixtape", "release",
                                 "releases", "single", "lancamento", "lanca", "disco", "tracks", "faixa"}):
             groups.append("music")
-        articles.append(dict(title=title, url=url, source=source, date=timestamp, text=text, groups=groups))
+        articles.append(dict(title=title, url=url, source=source, date=timestamp, text=text, groups=groups,
+                             summary=teaser(description)))
     return articles
 
 
@@ -112,6 +121,7 @@ def cached_news():
         articles = [a for a in batch["articles"] if isinstance(a, dict) and a.get("source") == source
                     and all(isinstance(a.get(k), str) for k in ("url", "title", "text"))
                     and a["url"].startswith(("https://", "http://")) and isinstance(a.get("groups"), list)
+                    and isinstance(a.get("summary", ""), str)  # absent in the cache of older versions
                     and isinstance(a.get("date"), int) and 0 <= a["date"] < 4102444800]
         clean[source] = {"updated": batch["updated"], "articles": articles}
     return clean

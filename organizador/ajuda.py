@@ -111,7 +111,7 @@ HELP = {
   <li>Importa um XML exportado do rekordbox para veres as playlists de cada cópia na comparação. A app procura o caminho completo do ficheiro. Volta a exportar e a importar o XML depois de mover faixas ou alterar playlists.</li>
   <li>Em <b>Histórico por música</b>, procura parte do nome para ver a origem, o destino e o motivo. Podes recuperar uma faixa que ainda esteja na quarentena.</li>
   <li>Em <b>Preparar um set</b>, filtra por género e BPM e marca as músicas pela ordem do set. Confere a duração e o espaço antes de exportar. A pen recebe uma pasta nova com as cópias e uma playlist M3U8.</li>
-  <li>Abre o <b>Radar DJ</b> para receber notícias. Depois da primeira consulta, os feeds atualizam-se a cada 15 minutos enquanto a app estiver aberta. Seleciona uma notícia para abrir o original ou ver faixas tuas dos artistas mencionados. A pesquisa de artistas é local.</li>
+  <li>Abre o <b>Radar DJ</b> para receber notícias. Depois da primeira consulta, os feeds atualizam-se a cada 15 minutos enquanto a app estiver aberta. Clica num cartão para abrir o original. A etiqueta verde aparece quando a notícia fala de um artista que tens e mostra as tuas faixas. A pesquisa de artistas é local.</li>
 </ul>
 <h3>Problemas comuns</h3>
 <ul>
@@ -205,7 +205,7 @@ HELP = {
   <li>Import a rekordbox XML export to see playlists for each copy. The app matches the full file path. Export and import a fresh XML after moving tracks or changing playlists.</li>
   <li>In <b>Track history</b>, search part of a file name to see where a track went and why. Restore individual tracks that are still in quarantine.</li>
   <li>In <b>Prepare a set</b>, filter by genre and BPM and tick tracks in running order. Check the duration and space before exporting a new USB folder with the copies and an M3U8 playlist.</li>
-  <li>Open <b>Radar DJ</b> to load the news. Feeds then refresh every 15 minutes while the app is open. Select a headline to open the original or see your tracks by the artists mentioned. Artist matching runs locally.</li>
+  <li>Open <b>Radar DJ</b> to load the news. Feeds then refresh every 15 minutes while the app is open. Click a card to open the original. The green label appears when a story mentions an artist you have, and opens your tracks. Artist matching runs locally.</li>
 </ul>
 <h3>Common problems</h3>
 <ul>

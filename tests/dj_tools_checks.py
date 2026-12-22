@@ -219,12 +219,12 @@ def check_dj_tools(tmp, make):
         # Run the actual refresh and index callbacks synchronously, against the fixture library.
         with patch.object(page, "background", side_effect=lambda fn, signal: signal.emit(fn())):
             page.refresh(True)
-        assert page.table.rowCount() == 1 and page.local.isEnabled() and not page.index_error
+        assert page.news.count() == 1 and page.matches[0][1] and not page.index_error
         page.mine.setChecked(True)
-        page.category.setCurrentIndex(page.category.findData("portugal"))
+        page.categories["portugal"].click()
         page.city.setText("Porto")
-        assert page.table.rowCount() == 1
+        assert page.news.count() == 1
         assert set(page.matches[0][1]) == {a, b}
         page.city.setText("Lisboa")
-        assert page.table.rowCount() == 0 and not page.open.isEnabled()
+        assert page.news.count() == 0 and page.empty.isVisibleTo(page) and not page.news.isVisibleTo(page)
         page.close()

@@ -52,7 +52,7 @@ A tecla **F1** abre a ajuda em qualquer separador.
 | Saber qual das cópias uso num set | Escolhe **Importar XML do rekordbox** e abre uma exportação da coleção com as playlists. A comparação mostra as playlists de cada caminho, mesmo quando os nomes dos ficheiros são iguais. Uma contagem de zero indica que o caminho consta do XML sem playlists associadas. Um caminho ausente é identificado à parte. Atualiza o XML quando mudares as playlists ou a localização das músicas. |
 | Encontrar uma faixa que mudou de sítio | Em **Histórico por música**, pesquisa pelo nome atual ou anterior. Vês o motivo, a origem e o destino. Se a faixa ainda estiver na quarentena, **Recuperar esta faixa** repõe só essa cópia. |
 | Levar uma seleção para a cabine | Em **Preparar um set**, filtra por género e BPM e marca as faixas pela ordem de reprodução. Confere a duração e o espaço total. **Copiar set para a pen** cria uma pasta com cópias numeradas e uma playlist `Set.m3u8` com caminhos relativos. Os ficheiros ilegíveis aparecem assinalados. |
-| Acompanhar artistas e editoras | No **Radar DJ**, escreve nomes separados por vírgulas e ativa **Só os que sigo**, ou filtra por **Artistas da minha biblioteca**. Seleciona uma notícia para abrir o artigo original ou **Ver as minhas faixas**. Há filtros para lançamentos e sets, Portugal e equipamento. |
+| Acompanhar artistas e editoras | No **Radar DJ**, escreve nomes separados por vírgulas e ativa **Só os que sigo**, ou filtra por **Artistas da minha biblioteca**. Clica num cartão para abrir o artigo original. Se a notícia falar de um artista que tens, a etiqueta verde mostra as tuas faixas. Há filtros para lançamentos e sets, Portugal e equipamento. |
 
 O Radar consulta Mixmag, DJ Mag, Rádio Oxigénio e Digital DJ Tips ao abrires o separador e a cada 15 minutos enquanto a app continuar aberta. Se uma fonte estiver indisponível, podes consultar os últimos títulos guardados.
 
@@ -141,7 +141,7 @@ As capturas mostram a interface deste repositório com uma biblioteca de exemplo
 
 ## Privacidade
 
-O Radar DJ consulta os feeds RSS públicos das quatro fontes. A comparação com os artistas da biblioteca e os nomes que segues é feita no teu computador.
+O Radar DJ consulta os feeds RSS públicos das quatro fontes. As capas dos cartões são desenhadas pela app: nenhuma imagem é descarregada. A comparação com os artistas da biblioteca e os nomes que segues é feita no teu computador.
 
 - As chaves ficam em `%APPDATA%\GrooveWizard\config.json`, encriptadas com o Windows (DPAPI) quando disponível. Se o DPAPI falhar, ficam em texto simples nesse ficheiro. São enviadas apenas ao próprio serviço.
 - Na procura online, o Discogs recebe o artista e o título; o Last.fm e o MusicBrainz recebem o artista. Com **Pôr capas** ou **Trocar capas de sites**, o Deezer (e o Discogs, se tiveres a chave) recebe o artista e o título das faixas sem capa (ou com capa de site), e as capas descarregadas ficam guardadas em `%APPDATA%\GrooveWizard\bibliotecas\`.
@@ -220,9 +220,9 @@ In the preview list, select **Show duplicates only** if other actions are presen
 | Check playlists before choosing a copy | Use **Import rekordbox XML** with a recent collection and playlist export. Each file is matched by full path. The comparison distinguishes a file listed with zero playlists from a path absent from the export. Import a fresh XML after moving tracks or updating playlists. |
 | Recover one track | In **Track history**, search its current or previous name to see its moves. Select **Restore this track** to return an available quarantined copy to its previous location. |
 | Export a set to USB | In **Prepare a set**, filter by genre and BPM, tick tracks in running order and check total duration and size. **Copy set to USB** makes a new folder with numbered copies and a relative `Set.m3u8` playlist. |
-| Follow DJ news | In **Radar DJ**, enter artists or labels separated by commas and choose **Following only**, or select **Artists in my library**. Open a story to read the original or select **See my tracks**. Use the category filters for releases and sets, Portugal or DJ gear. |
+| Follow DJ news | In **Radar DJ**, enter artists or labels separated by commas and choose **Following only**, or select **Artists in my library**. Click a card to read the original. When a story mentions an artist you have, the green label opens your tracks. Use the category filters for releases and sets, Portugal or DJ gear. |
 
-Radar DJ refreshes Mixmag, DJ Mag, Rádio Oxigénio and Digital DJ Tips every 15 minutes after you first open the tab. Artist matching is local, and cached headlines remain available when a source goes offline.
+Radar DJ refreshes Mixmag, DJ Mag, Rádio Oxigénio and Digital DJ Tips every 15 minutes after you first open the tab. Artist matching is local, the app draws the covers on the cards without downloading any picture, and cached headlines remain available when a source goes offline.
 
 [Screenshots of the DJ tools](#capturas)
 
