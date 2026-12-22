@@ -7,7 +7,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from organizador import noticias, radar, radar_ui
 from organizador.biblioteca import Track
@@ -60,11 +60,13 @@ def mouse_and_keyboard():
     articles = [dict(title=v, text=radar.words(v), url=f"https://example.test/{i}", source="DJ Mag", groups=["music"] if i % 2 else [],
                      date=int(time.time()) - i * 60, summary="<img src=x> " * 30) for i, v in enumerate(titles)]
     with patch.object(radar, "cached_news", return_value={}), patch.object(radar_ui.RadarPage, "refresh"):
-        page = radar_ui.RadarPage(lambda: opts)
+        host = QWidget()  # Windows keeps a window inside the screen, so a small one would change the widths tested here
+        page = radar_ui.RadarPage(lambda: opts, host)
+        host.resize(1000, 600)
         page.library_key = opts.root, ()
         page.tracks, page.index = {track.path: track}, radar.artist_index([track])
         page.resize(1000, 600)
-        page.show()
+        host.show()
         app.processEvents()
         assert page.empty.isVisible() and not page.news.isVisible()
         page.news_ready(({"DJ Mag": {"updated": time.time(), "articles": articles}}, []))
@@ -121,6 +123,7 @@ def mouse_and_keyboard():
         for width, columns in ((520, 1), (1000, 2), (1500, 3)):
             page.resize(width, 600)
             app.processEvents()
+            assert page.width() == width
             news.scrollToTop()
             tops = [news.visualRect(news.model().index(i, 0)).top() for i in range(4)]
             assert tops.count(tops[0]) == columns, (width, tops)
@@ -128,4 +131,4 @@ def mouse_and_keyboard():
         assert not page.grab().isNull()
         page.categories["music"].click()
         assert news.count() == 30 and page.categories["music"].isChecked() and not page.categories["all"].isChecked()
-        page.close()
+        host.close()
