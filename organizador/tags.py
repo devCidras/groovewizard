@@ -16,7 +16,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 from mutagen.wave import WAVE
 
-from .regras import ALIAS, AMBIGUOUS_GENRE_TAGS, FAMILY_OF, FOLDER_RULES, GENRE_TAG_SPELLINGS
+from .regras import ALIAS, AMBIGUOUS_GENRE_TAGS, FAMILY_OF, FOLDER_RULES, GENRE_TAG_SPELLINGS, OTHER
 
 AUDIO = {".mp3", ".flac", ".aiff", ".aif", ".wav", ".m4a"}
 LOSSLESS = {".flac", ".wav", ".aiff", ".aif"}
@@ -230,11 +230,17 @@ def genre_of(path):
     return normalize_genre(raw_genre(path))
 
 
+_FOLDER_GENRES = {genre.casefold(): genre for genre in _GENRE_FOLDERS if genre != OTHER}
+
+
 def genre_from_folder(path, pack=None):
-    """Genre from the folder (or extracted pack) name, for untagged files."""
+    """Genre from the folder (or extracted pack) name, for untagged files. A folder called exactly like a genre counts:
+    the app makes those itself, and would otherwise take an untagged track out of House/House on the next organize."""
     for name in filter(None, (os.path.basename(os.path.dirname(path)), pack)):
         if name == pack:  # downloaded pack names commonly use scene separators
             name = re.sub(r"[_-]+", " ", name)
+        if name.strip().casefold() in _FOLDER_GENRES:
+            return _FOLDER_GENRES[name.strip().casefold()]
         for pat, g in FOLDER_RULES:
             if re.search(pat, name, re.I):
                 return g
@@ -537,7 +543,7 @@ def read_info(path):
     """Everything the organizer needs from one file, with a single open: genre text, artist, title, duration."""
     f = _open(path)
     info = {"genre": "", "artist": "", "artists": (), "title": "", "duration": 0.0, "bpm": None, "bitrate": 0, "cover": False,
-            "format": "", "unreadable": f is None}
+            "format": "", "unreadable": f is None, "sites": 0}
     if f is None:
         return info
     ext = info["format"] = _MEDIA_EXT[type(f)]
@@ -546,6 +552,10 @@ def read_info(path):
     info["cover"] = _has_cover(f)
     if not f.tags:
         return info
+    try:
+        info["sites"] = _clean(f, ext, False)  # what clean_sites() would change, without opening the file again
+    except Exception:
+        info["sites"] = None  # unknown: whoever needs it asks clean_sites()
     kind = "id3" if ext in ID3_EXT else "mp4" if ext == ".m4a" else "vorbis"
     info["bpm"] = _bpm_tag(f.tags)
     info["artists"] = _text_values(f.tags, _ARTIST[kind])
@@ -722,7 +732,8 @@ def clean_file_name(path, artist="", bpm=None):
     if cut == stem:  # nothing to take out: never touch the name (not even its spacing)
         return None
     new = re.sub(r"\s+", " ", cut).strip(" .-_|–—:")
-    return new + ext.lower() if re.search(r"\w", new) else None
+    # '01 (2).mp3' or '05. (Intro).mp3': the number is all the name there is
+    return new + ext.lower() if re.search(r"\w", re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "", new)) else None
 
 
 def site_free_name(path):

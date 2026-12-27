@@ -2065,7 +2065,7 @@ def test_deep_audit_regressions():
         try:
             org.trash(source)
             raise AssertionError("a redirected quarantine was accepted")
-        except RuntimeError:
+        except ValueError:
             pass
     assert os.path.exists(source)
 
@@ -2146,6 +2146,11 @@ def test_dj_tools():
     check_radar_cards()
     check_large_library(TMP, make)
     check_duplicate_review_fixes(TMP, make)
+
+
+def test_repeat_runs():
+    from repeat_run_checks import check_repeat_runs
+    check_repeat_runs(TMP, make)
 
 
 def test_audit_fixes():

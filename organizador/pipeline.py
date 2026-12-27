@@ -346,6 +346,8 @@ def _move_file(src, dst):
 class LibrarySnapshot:
     files: frozenset
     # Inventory equality checks for added/removed/modified paths. Approved content is checked again at quarantine.
+    # What each reviewed copy must still be: the digest of its contents, or (size, modified) when no other copy could be
+    # identical to it. None or missing: it could not be read or was never compared, so it is not removed.
     digests: dict = field(default_factory=dict, compare=False)
 
 
@@ -453,6 +455,7 @@ class Organizer:
         self._settled = []
         self._start_paths = set()  # normcase paths of the tracks there when the run began
         self._moved_from = {}  # normcase dst -> original src, for tracks this run moved
+        self._run_infos = None  # during a run: normcase path -> ((size, modified), what read_info() said)
         self._numbered_moves = {}  # destination -> name before adding a collision suffix
         # left alone: protected folders inside the library (the library itself can't be one) and files the user
         # unticked in the preview list
@@ -617,6 +620,8 @@ class Organizer:
         """Keeps where each track that was new at the start went, so the inventory follows it."""
         k = os.path.normcase(src)
         self._moved_from[os.path.normcase(dst)] = self._moved_from.pop(k, k)
+        if self._run_infos is not None:
+            self._run_infos[os.path.normcase(dst)] = self._run_infos.pop(k, None)
         self._follow_deferred(src, dst)
         if self.only_new and (k in self._fresh or self._in_inbox(src)):
             self._fresh.add(os.path.normcase(dst))
@@ -750,9 +755,11 @@ class Organizer:
             dirs[:] = [d for d in dirs if _descend(dp, d, self.root) and not self.left_alone(os.path.join(dp, d))]
             yield dp, dirs, files
 
-    def _free_move_target(self, src, target, reserved=()):
+    def _free_move_target(self, src, target, reserved=(), freed=()):
+        """reserved / freed: names the Preview already gave away, and names its earlier moves leave empty."""
         def occupied(path):
-            return os.path.normcase(path) in reserved or os.path.lexists(path)
+            key = os.path.normcase(path)
+            return key in reserved or (key not in freed and os.path.lexists(path))
 
         if not occupied(target):
             return target
@@ -822,11 +829,17 @@ class Organizer:
             return False
         return True
 
+    def _forget(self, p):
+        """Its content is about to change: never reuse its old fingerprint or tags (coarse mtimes)."""
+        self._fp_cache.pop(self._rel(p), None)
+        if self._run_infos is not None:
+            self._run_infos.pop(os.path.normcase(p), None)
+
     def _edit_tags(self, p, genre=None, clean=False, *, credits=None):
         """Original tags go to the run log first; the edit is made on a copy that must reopen with the same
         length before it replaces the original, so a failed save can never damage the track."""
         snap = snapshot(p)
-        self._fp_cache.pop(self._rel(p), None)  # content changes: never reuse its old fingerprint (coarse mtimes)
+        self._forget(p)
         before = read_info(p)["duration"]
         tmp = f"{p}.ck-{self.run_id}{os.path.splitext(p)[1]}"
         logged = False
@@ -856,6 +869,24 @@ class Organizer:
                 if is_audio(n) and not TEMP_COPY.search(n) and not self.left_alone(p, include_unticked=include_unticked):
                     yield p
 
+    def _info(self, p):
+        """read_info(), but a file that did not change since this run read it is not read again. Never across runs."""
+        if self._run_infos is None:
+            return read_info(p)
+        key = os.path.normcase(p)
+        try:
+            st = os.stat(p)
+            hit = self._run_infos.get(key)
+            if hit and hit[0] == (st.st_size, st.st_mtime_ns):
+                return dict(hit[1])
+            info = read_info(p)
+            after = os.stat(p)
+            if not info["unreadable"] and (st.st_size, st.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
+                self._run_infos[key] = ((st.st_size, st.st_mtime_ns), dict(info))
+            return info
+        except OSError:
+            return read_info(p)
+
     def _read_all(self, files, step, *, reuse=False, remember=False, library=None):
         """{path: info} read in parallel, cancellable.
         remember: keep the answers on disk. reuse: also take them from there for files with the same size and time.
@@ -868,7 +899,7 @@ class Organizer:
 
         def read(p):
             if not remember:
-                return read_info(p)
+                return self._info(p)
             key = os.path.normcase(p)
             try:
                 st = os.stat(p)
@@ -1261,6 +1292,17 @@ class Organizer:
             self._audio_keys[path] = (digest, sig)
         return self._audio_keys[path][0]
 
+    @staticmethod
+    def _audio_size(path, info):
+        """Bytes of audio in an MP3 (0: not one, -1: can't read it), noted in info when it did not come with the tags."""
+        if info.get("audio_size") is None:
+            try:
+                span = mp3_audio_range(path)
+                info["audio_size"] = span[1] - span[0] if span else 0
+            except OSError:
+                return -1
+        return info["audio_size"]
+
     def _unchanged_since_hash(self, *paths):
         for p in paths:
             sig = self._audio_keys.get(p, (None, None))[1]
@@ -1282,34 +1324,44 @@ class Organizer:
 
     def _duplicate_details(self, infos, *, review=False, contents=True, step="dedupe_scan"):
         """Remember both recordings in every reviewable pair, including versions with different sizes.
-        contents=False: no file is read in full; whoever needs identical() reads that pair later."""
+        Only copies with the size of another one (whole file, or audio of an MP3) can be identical: only those are read
+        in full. contents=False: not even those; whoever needs identical() reads that pair later."""
         self.dup_details = {}
         groups = defaultdict(set)
         for p, keep in self.dup_best.items():
             groups[keep].update((p, keep))
-        total, done = sum(map(len, groups.values())), 0
+        total, done, reviewed = sum(map(len, groups.values())), 0, {}
         for paths in groups.values():
-            sizes = {}
+            stamps, counts = {}, Counter()
             for p in paths:
                 try:
-                    sizes[p] = os.path.getsize(p)
+                    st = os.stat(p)
+                    stamps[p] = st.st_size, st.st_mtime_ns
+                    if contents:
+                        self._audio_size(p, infos[p])
                 except OSError:
-                    sizes[p] = None
-            counts = Counter(sizes.values())
-            for p, size in sizes.items():
+                    stamps[p] = None, None
+                counts.update({("file", stamps[p][0]), ("audio", infos[p].get("audio_size"))})
+            for p, (size, modified) in stamps.items():
                 done += 1
                 self._tick(step, done, total, os.path.basename(p))
-                audio = self._audio_key(p) if contents else None  # first: notes size and modified time before any read
-                digest = None
-                if contents and size is not None and (review or counts[size] > 1):
-                    digest = self._file_digest(p)
+                same_file = size is not None and counts["file", size] > 1
+                same_audio = bool(infos[p].get("audio_size")) and counts["audio", infos[p]["audio_size"]] > 1
+                audio = digest = None
+                if contents and (same_file or same_audio):
+                    audio = self._audio_key(p)  # first: notes size and modified time before any read
+                    if same_file or review:
+                        digest = self._file_digest(p)
+                    reviewed[os.path.normcase(p)] = digest
+                elif contents and size is not None:
+                    self._audio_keys.setdefault(p, (None, (size, modified)))
+                    reviewed[os.path.normcase(p)] = size, modified
                 self.dup_details[p] = DuplicateTrack(version_label(p, infos[p]), infos[p]["duration"], digest,
                                                      self._step_scope(p, self.opts.dedupe_all)
                                                      and os.path.normcase(p) not in self._deferred_members, audio,
                                                      (size, infos[p].get("audio_size")))
         if review and contents:
-            self.snapshot = LibrarySnapshot(self.snapshot.files,
-                                            {os.path.normcase(p): d.digest for p, d in self.dup_details.items()})
+            self.snapshot = LibrarySnapshot(self.snapshot.files, reviewed)
 
     def find_duplicates(self, infos, *, include_deferred=False):
         """Copies to remove (best kept: see _score). 'Only new tracks': only new copies are removed.
@@ -1326,14 +1378,7 @@ class Organizer:
             path, duration = entry
             origin = self._origin(path)
             score = self._score(path, duration, infos[path]["title"], infos[path].get("format", ""))
-            payload_size = infos[path].get("audio_size")
-            if payload_size is None:  # not read together with the tags
-                try:
-                    span = mp3_audio_range(path)
-                    payload_size = span[1] - span[0] if span else 0
-                except OSError:
-                    payload_size = -1
-            payload_size = payload_size or score[3]
+            payload_size = self._audio_size(path, infos[path]) or score[3]
             return (not self._step_scope(path, self.opts.dedupe_all), os.path.normcase(path) in self._deferred_members,
                     score[:3], payload_size, score[3], not self._in_inbox(origin), origin)
 
@@ -1419,6 +1464,12 @@ class Organizer:
 
     def _matches_reviewed_file(self, path):
         expected = self._expected_digests.get(self._origin(path))
+        if isinstance(expected, tuple):
+            try:
+                st = os.stat(path)
+            except OSError:
+                return False
+            return expected == (st.st_size, st.st_mtime_ns)
         return expected is not None and expected == self._file_digest(path)
 
     # ---------- online ----------
@@ -1434,7 +1485,7 @@ class Organizer:
         try:
             for i, p in enumerate(files, 1):
                 self._tick("online", i, len(files), os.path.basename(p))
-                info = read_info(p)
+                info = self._info(p)
                 write_genre = self.opts.write_tags and self._step_scope(p, self.opts.write_tags_all)
                 okey = self.override_key(p, info)
                 if info["unreadable"] or self.overrides.get(okey) == NO_GENRE:
@@ -1632,7 +1683,7 @@ class Organizer:
             for r in rows:
                 self._write_log(*r)
                 logged.append(r)
-            self._fp_cache.pop(self._rel(p), None)
+            self._forget(p)
             if data:
                 set_cover(tmp, data)
             check = read_info(tmp)
@@ -1675,14 +1726,14 @@ class Organizer:
         for i, p in enumerate(files, 1):
             self._tick("tags", i, len(files), os.path.basename(p))
             try:
-                info = read_info(p)
+                info = self._info(p)
                 if info["unreadable"]:
                     continue  # damaged tags: never write into them
                 genre, key = (self._genre_decision(p, info["genre"])
                               if self.opts.write_tags and self._step_scope(p, self.opts.write_tags_all)
                               else (None, None))
                 clean = bool(self.opts.clean_sites and self._step_scope(p, self.opts.clean_sites_all)
-                             and clean_sites(p, write=False))
+                             and (clean_sites(p, write=False) if info["sites"] is None else info["sites"]))
                 if genre is None and not clean:
                     continue
                 g, s = self._edit_tags(p, genre=genre, clean=clean)
@@ -1735,7 +1786,11 @@ class Organizer:
                     same = False
                 if not same:
                     raise StalePlan(t("plan.stale"))
+            self._run_infos = {}
             self._expected_digests = expect.digests if expect is not None and self._reviewed_duplicates is not None else None
+            qroot = os.path.join(self.root, QUARANTINE)
+            if os.path.lexists(qroot) and not _owns_quarantine(self.root):
+                raise ValueError(t("err.quarantine_taken", path=qroot))
             self._load_deferred()
             if duplicates_only:
                 self._fresh = self._new_tracks()
@@ -1822,7 +1877,7 @@ class Organizer:
         infos = self._read_all(files, "preview", remember=True)  # all of them: duplicates are looked for in the whole library
         inbox_names, outside, sites = self.rename_plan(
             [p for p in files if self._step_scope(p, self.opts.organize_all) or self.opts.site_names], infos)
-        move_targets = set()
+        move_targets, freed = set(), set()
         for p, info in infos.items():
             dst = p
             if self._step_scope(p, self.opts.organize_all):
@@ -1839,7 +1894,7 @@ class Organizer:
                     if name and os.path.normcase(os.path.join(target_dir, name)) in move_targets:
                         name = None
                     target = self._free_move_target(p, os.path.join(target_dir, name or os.path.basename(p)),
-                                                    move_targets)
+                                                    move_targets, freed)
                     if not needs_move and not name:
                         pass  # the proposed rename is no longer available
                     elif target is None:
@@ -1850,6 +1905,7 @@ class Organizer:
                         if name:
                             rep["rename_pending"] += 1
                         move_targets.add(os.path.normcase(target))
+                        freed.add(os.path.normcase(p))
                         dst = target
                         self.plan.append(("move", p, dst))
             elif p in sites:
@@ -1924,7 +1980,7 @@ def _ensure_quarantine(root):
         _hide(qroot)
         open(os.path.join(qroot, QUARANTINE_MARK), "w").close()
     elif not os.path.isdir(qroot) or not _owns_quarantine(root):
-        raise RuntimeError(t("err.quarantine_taken", path=qroot))
+        raise ValueError(t("err.quarantine_taken", path=qroot))
 
 
 def purge_quarantine(root, older_than_days=None):
