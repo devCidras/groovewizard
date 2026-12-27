@@ -34,7 +34,7 @@ from .online import Deezer, Discogs, Lookup
 from .regras import FAMILY_OF, FOLDER_NAMES, GENERIC_CYRILLIC_GENRES, NO_GENRE, OTHER
 from .tags import (SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_file_name, clean_sites, fix_tags, genre_from_folder, genre_tag_choice,
                    is_ambiguous_genre_tag, is_audio, normalize_genre, pack_file_name, raw_genre, read_info, remove_cover, restore, search_terms,
-                   set_cover, snapshot, snapshot_matches, track_key, version_label, cover_digest, pictures,
+                   set_cover, snapshot, already_restored, snapshot_matches, track_key, version_label, cover_digest, pictures,
                    picture_records, put_back_cover, shared_read_opener)
 
 APP_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "GrooveWizard")
@@ -236,6 +236,7 @@ def _content_fp(path, size):
 
 
 STAGING = ".gw-parte"  # a pack being unpacked: renamed to its real name only once it is complete
+OWN_STAGING = re.compile(r"^\d{8}-\d{6}-\d+-\d+-\d+\.gw-parte$")  # run id and pack number: never a user's folder
 
 
 def _descend(dp, d, root):
@@ -494,6 +495,15 @@ class Organizer:
             self._logw = csv.writer(self._log)
         self._logw.writerow(row)
         self._log.flush()
+
+    def _close_log(self):
+        """The last row says every entry was dealt with. Without it the app died, and the entry it was on may never
+        have happened (see _undo_last)."""
+        if self._log:
+            try:
+                self._write_log("fim")
+            finally:
+                self._log.close()
 
     def target_dir(self, genre):
         if genre in (NO_GENRE, OTHER):
@@ -976,6 +986,20 @@ class Organizer:
             except OSError:
                 pass
 
+    def _clear_leftovers(self):
+        """What a run that died (power cut) was still writing: a half-unpacked pack, or the copy of a track being
+        edited. The pack and the track are intact. The names carry a run id, so no file of the user's matches."""
+        for dp, dirs, files in os.walk(self.root):
+            for d in dirs:
+                p = os.path.join(dp, d)
+                if OWN_STAGING.match(d) and self._in_inbox(p) and not self.left_alone(p) and not os.path.isjunction(p):
+                    shutil.rmtree(p, ignore_errors=True)
+            dirs[:] = [d for d in dirs if _descend(dp, d, self.root) and not self.left_alone(os.path.join(dp, d))]
+            for n in files:
+                p = os.path.join(dp, n)
+                if TEMP_COPY.search(n) and os.path.isfile(TEMP_COPY.sub("", p)) and not self.left_alone(p):
+                    _remove_temp(p)
+
     # ---------- archives ----------
 
     def pending_archives(self):
@@ -1032,17 +1056,17 @@ class Organizer:
                 self.errors.append(t("err.protected_target", path=a))
                 continue
             out, k = os.path.join(parent, stem), 2
-            while os.path.lexists(out) or os.path.lexists(out + STAGING):
+            while os.path.lexists(out):
                 out, k = os.path.join(parent, f"{stem} ({k})"), k + 1
             aid = self._archive_id(a)
-            part = out + STAGING  # older interrupted folders are left alone, not assumed to belong to this app
-            part_created = False
+            part, part_created, logged = "", False, False
             try:
                 later = _later_parts(a)
                 self._extracted_archives += 1
                 if self._extracted_archives > MAX_ARCHIVES:
                     raise RuntimeError(t("err.archive_many", n=self._extracted_archives))
                 os.makedirs(parent, exist_ok=True)
+                part = os.path.join(parent, f"{self.run_id}-{self._extracted_archives}{STAGING}")
                 os.mkdir(part)  # only this run's newly created folder may be removed on failure
                 part_created = True
                 if a.lower().endswith(".zip"):
@@ -1052,6 +1076,8 @@ class Organizer:
                 else:
                     raise RuntimeError(t("err.need_7zip"))
                 members = {os.path.relpath(p, part): _file_identity(p) for p in _regular_files(part)}
+                self._write_log("extraido", aid or a, out, json.dumps(members, ensure_ascii=True))
+                logged = True
                 os.rename(part, out)
             except Cancelled:
                 if part_created:
@@ -1060,9 +1086,10 @@ class Organizer:
             except Exception as e:
                 if part_created:
                     shutil.rmtree(part, ignore_errors=True)
+                if logged:
+                    self._write_log("falhou", aid or a, out)
                 self.errors.append(f"{os.path.basename(a)}: {e}")
                 continue
-            self._write_log("extraido", aid or a, out, json.dumps(members, ensure_ascii=True))
             done.update([aid or a, *filter(None, map(self._archive_id, later))])
             _write_json(os.path.join(self.data, "extraidos.json"), sorted(done))
             self.report["archives_extracted"] += 1
@@ -1086,6 +1113,8 @@ class Organizer:
     def _unzip(self, a, out):
         with zipfile.ZipFile(a) as z:
             infos = z.infolist()
+            if any(i.flag_bits & 1 for i in infos):
+                raise RuntimeError(t("err.archive_password"))
             self._check_archive(sum(i.file_size for i in infos), len(infos), sum(i.compress_size for i in infos))
             names = [os.path.normcase(os.path.normpath(i.filename.replace("/", os.sep))) for i in infos]
             if len(names) != len(set(names)):
@@ -1104,12 +1133,15 @@ class Organizer:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         listing = subprocess.run([seven, "l", "-slt", "-ba", a], capture_output=True, text=True, errors="replace",
                                  stdin=subprocess.DEVNULL, creationflags=flags)
+        if re.search(r"^Encrypted = \+$|^Enter password", listing.stdout, re.M):
+            raise RuntimeError(t("err.archive_password"))
         sizes = [int(m) for m in re.findall(r"^Size = (\d+)$", listing.stdout, re.M)]
         if listing.returncode != 0 or not sizes:  # can't see inside: don't extract blind
             raise RuntimeError(t("err.archive_list"))
         packed = sum(int(m) for m in re.findall(r"^Packed Size = (\d+)$", listing.stdout, re.M))
         self._check_archive(sum(sizes), len(sizes), packed)
-        proc = subprocess.Popen([seven, "x", a, f"-o{out}", "-aos", "-y", "-bso0", "-bsp0", "-snl-"],
+        # -aou: 'Track.mp3' and 'track.mp3' are the same name on Windows; the second gets a number, never skipped
+        proc = subprocess.Popen([seven, "x", a, f"-o{out}", "-aou", "-y", "-bso0", "-bsp0", "-snl-"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 creationflags=flags)
         while True:
@@ -1797,8 +1829,7 @@ class Organizer:
                 try:
                     self.step_dedupe(reviewed_only=True)
                 finally:
-                    if self._log:
-                        self._log.close()
+                    self._close_log()
                 return self.report, self.errors
             _purge_quarantine(self.root, QUARANTINE_DAYS)  # here, not in __init__: Preview must not change anything
             prune_logs(self.data)
@@ -1808,6 +1839,7 @@ class Organizer:
         steps = [(self.opts.extract, self.step_extract), (True, self.step_organize), (self.opts.dedupe, self.step_dedupe),
                  (self.opts.online, self.step_online), (self.opts.bpm_folders, self.step_bpm),
                  (self.opts.write_tags or self.opts.clean_sites, self.step_tags), (self.opts.covers or self.opts.site_covers, self.step_covers)]
+        self._clear_leftovers()
         renames = self.opts.rename_packs or self.opts.clean_sites
         if renames and self.known is not None:  # never-seen at the start: stay new if we stop before the question
             self._pending = {os.path.normcase(p) for p in self.audio_files() if self.is_new(p)}
@@ -1831,8 +1863,7 @@ class Organizer:
             except OSError as e:
                 self.errors.append(f"{self._inventory_path}: {e}")
             finally:
-                if self._log:
-                    self._log.close()
+                self._close_log()
         return self.report, self.errors
 
     def preview(self):
@@ -1992,7 +2023,7 @@ def purge_quarantine(root, older_than_days=None):
 def _owns_quarantine(root):
     """The app's mark is there, or the folder was made by a version before the mark existed (< 1.2.0): it then holds
     only run folders, and our own run log shows the app moving files into one of them. Such a folder gets the mark
-    now; anything else is the user's.
+    now, and so does an empty one (the app died before marking it); anything else is the user's.
     shortcut: one proven run is enough (older logs may be pruned), the other folders only need the run-id name."""
     qroot = os.path.join(root, QUARANTINE)
     if os.path.islink(qroot) or getattr(os.path, "isjunction", lambda _: False)(qroot):
@@ -2003,9 +2034,9 @@ def _owns_quarantine(root):
     logs = os.path.join(data_dir_for(root), "execucoes")
     try:
         entries = os.listdir(qroot)
-        if not entries or not all(RUN_DIR.match(d) and os.path.isdir(os.path.join(qroot, d)) for d in entries):
+        if not all(RUN_DIR.match(d) and os.path.isdir(os.path.join(qroot, d)) for d in entries):
             return False
-        if not any(_log_quarantined_into(logs, d, os.path.join(qroot, d)) for d in entries):
+        if entries and not any(_log_quarantined_into(logs, d, os.path.join(qroot, d)) for d in entries):
             return False
         open(mark, "w").close()
     except OSError:
@@ -2270,10 +2301,11 @@ class HistoryEntry:
     aliases: tuple = ()
 
 
-def _checkpointed_rows(log_path):
+def _checkpointed_rows(log_path, mark=""):
+    """Entries already undone; with mark=">", the ones whose move back was at least started."""
     try:
         with open(log_path + ".feito", encoding="utf-8") as f:
-            return {int(i) for i in f.read().split() if i.isdecimal()}
+            return {int(i[len(mark):]) for i in f.read().split() if i.startswith(mark) and i[len(mark):].isdecimal()}
     except FileNotFoundError:
         return set()
 
@@ -2447,6 +2479,7 @@ def undo_until(root, run_id, progress=None, cancel=None, protected=(), newest_se
         runs = list_runs(root)
         if newest_seen and runs and runs[0][0] != newest_seen:
             return rep, [t("err.undo_changed")]
+        Organizer(Options(root=root, protected=protected))._clear_leftovers()
         while True:
             pending = [r for r, _ in list_runs(root)]
             if run_id not in pending:
@@ -2496,6 +2529,7 @@ def undo_last(root, progress=None, cancel=None):
     """Undoes the last run: tags back to the originals, removed files out of quarantine, moves reversed,
     extracted packs put aside."""
     with library_lock(root):
+        Organizer(Options(root=root))._clear_leftovers()
         return _undo_last(root, progress, cancel)
 
 
@@ -2530,6 +2564,8 @@ def _undo_last(root, progress, cancel, protected=(), *, expected=None):
     rep, errors, retry = Counter(), [], [False]
     blocked_paths = set()
     failed = _failed_log_rows(rows)
+    # If the app died, these may be back already: the last entry of the run and the moves an Undo had started.
+    unsure = _checkpointed_rows(path, ">") | {len(rows) - 1}
     kinds = ("tags", "quarentena", "mover", "extraido", "genero", "capa", "capa_fora")
     todo = [(i, r) for i, r in enumerate(rows) if r[0] in kinds and len(r) > 2 and i not in failed
             and i not in done]
@@ -2574,6 +2610,8 @@ def _undo_last(root, progress, cancel, protected=(), *, expected=None):
                     if not os.path.exists(a):
                         errors.append(t("err.undo_missing", path=a))
                         retry[0] = True
+                    elif len(r) > 3 and not snapshot_matches(a, r[3]) and already_restored(a, b):
+                        ok = True  # already as it was: the app died just before the edit, or just after undoing it
                     elif len(r) > 3 and not snapshot_matches(a, r[3]):
                         errors.append(t("err.undo_tags_changed", path=a))
                         retry[0] = True
@@ -2631,7 +2669,12 @@ def _undo_last(root, progress, cancel, protected=(), *, expected=None):
                     extracted.discard(a)
                     rep["undo_extract"] += 1
                     ok = True
+                elif i in unsure and os.path.exists(a) and not os.path.lexists(b):
+                    ok = True
                 else:
+                    if os.path.exists(b) and not os.path.exists(a):
+                        done_fh.write(f">{i}\n")
+                        done_fh.flush()
                     ok = _move_back(a, b, errors, retry)
                     if ok:
                         rep["undo_from_quarantine" if kind == "quarentena" else "undo_returned"] += 1

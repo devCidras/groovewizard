@@ -12,7 +12,7 @@ import urllib.request
 from . import __version__
 from .i18n import t
 from .regras import ONLINE_RULES
-from .tags import norm
+from .tags import norm, without_guests
 
 UA = f"GrooveWizard/{__version__} (+https://github.com/devCidras/groovewizard)"
 
@@ -279,7 +279,7 @@ def _same_artist(ours, theirs):
 def _base_title(t):
     """The song without anything in brackets: 'Losing It (Extended Mix)' -> 'losing it'."""
     import re
-    return norm(re.sub(r"[\(\[][^\)\]]*[\)\]]?", " ", t))
+    return norm(re.sub(r"[\(\[][^\)\]]*[\)\]]?", " ", without_guests(t)))
 
 
 class Deezer(Cached):

@@ -129,7 +129,7 @@ def edit_metadata(opts, track, artist, title, genre):
                 org._edit_tags(track.path, genre=genre if genre != track.raw_genre else None, credits=credits)
         finally:
             if org._log:
-                org._log.close()
+                org._close_log()
 
 
 def saved_map(root, filename):

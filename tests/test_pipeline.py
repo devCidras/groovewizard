@@ -2153,6 +2153,11 @@ def test_repeat_runs():
     check_repeat_runs(TMP, make)
 
 
+def test_interrupted():
+    from interrupted_checks import check_interrupted
+    check_interrupted(TMP, make)
+
+
 def test_audit_fixes():
     from audit_fixes import check_audit_fixes
     check_audit_fixes(TMP, make)

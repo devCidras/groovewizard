@@ -359,6 +359,7 @@ S = {
     "rep.online_pending": {"pt": 'faixas sem género a procurar online', "en": 'tracks without genre to look up online'},
     "rep.junk_pending": {"pt": 'ficheiros que não são música nos packs', "en": 'non-music files in the packs'},
     "log.preview_limits": {"pt": 'Não incluído na pré-visualização: faixas ainda dentro dos packs, resultados da procura online e limpeza de sites nas tags.', "en": 'Not in the preview: tracks still inside packs, online lookup results and site cleaning in tags.'},
+    "err.archive_password": {"pt": "o pack tem palavra-passe: descompacta-o tu para dentro de _entrada", "en": "the pack has a password: unpack it yourself into _entrada"},
     "err.archive_list": {"pt": "não foi possível ver o que está dentro do pack: não foi descompactado", "en": "could not see inside the pack: not unpacked"},
     "err.tag_check": {"pt": 'a gravação das tags não passou na verificação — ficheiro original mantido', "en": 'the tag save failed verification — original file kept'},
     "err.quarantine_taken": {"pt": "Já existe uma pasta {path} que não foi criada pela app. Muda-lhe o nome para a app poder usar a quarentena.", "en": "A folder {path} already exists and was not created by the app. Rename it so the app can use its quarantine."},

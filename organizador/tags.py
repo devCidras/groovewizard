@@ -763,6 +763,14 @@ def track_key(path, merge_versions=True, info=None):
     return f"{a} | {t}" if a and t else None
 
 
+_FEATURING = re.compile(r"[(\[]\s*(?:feat|ft|featuring)\b[^)\]]*[)\]]|\s(?:feat|ft|featuring)\b\.?\s[^(\[]*", re.I)
+
+
+def without_guests(title):
+    """'Lights feat. Ana (Rui Remix)' and 'Lights (feat. Ana) (Rui Remix)' -> 'Lights (Rui Remix)'."""
+    return re.sub(r"\s+", " ", _FEATURING.sub(" ", title)).strip()
+
+
 def search_terms(path):
     """(main artist, clean title) for online search."""
     at = artist_title(path)
@@ -773,7 +781,7 @@ def search_terms(path):
     joins = r",|&|[\s(\[]+(?:feat|ft|featuring)\b\.?|\s+x\s+"
     a = next((p.strip() for p in re.split(joins, a, flags=re.I) if p.strip()), a.strip())
     t = VERSION.sub("", JUNK.sub("", t))
-    t = re.sub(r"[\(\[]\s*(feat|ft)\b[^\)\]]*[\)\]]", "", t, flags=re.I).strip()
+    t = without_guests(t)
     a, t = (s.encode("utf-8", "replace").decode() for s in (a, t))  # half an emoji in a file name can't be sent
     return (a, t) if a and t else None
 
@@ -991,6 +999,17 @@ def snapshot_matches(path, snap):
     return (not id3 and isinstance(recorded, dict) and tuple(metadata) == current[2:2 + len(metadata)]
             and recorded.keys() == actual.keys()
             and all(_pack_snapshot(recorded[k]) == _pack_snapshot(actual[k]) for k in actual))
+
+
+def already_restored(path, snap):
+    """The text tags are the ones in snap. A track that had none keeps an empty tag header once put back."""
+    if snapshot_matches(path, snap):
+        return True
+    current = _snapshot_data(path)
+    if current is None or not snap:
+        return False
+    _, recorded, *metadata = _unpack_snapshot(snap)
+    return not recorded and not current[1] and metadata[1:] == list(current[3:])
 
 
 def restore(path, snap):
