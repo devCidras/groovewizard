@@ -57,6 +57,24 @@ def die(org_call, name, when, match):
 remove, rmtree = pl._remove_temp, pl.shutil.rmtree
 
 
+def settings_in_use():
+    """An antivirus with config.json open for a moment: wait for it. For longer: keep the old settings, never an error."""
+    import threading
+    from organizador import config
+    assert config.save({"root": "D:/antes"}, {})
+    for seconds, saved in ((.15, True), (5, False)):
+        fh = open(config.PATH, "rb")
+        timer = threading.Timer(seconds, fh.close)
+        timer.start()
+        try:
+            assert config.save({"root": f"D:/{seconds}"}, {}) is saved and config.put("idioma", "pt") is saved
+        finally:
+            timer.cancel()
+            fh.close()
+        assert config.load()[0].root == "D:/0.15"
+    assert config.save({"root": ""}, {})
+
+
 def check_interrupted(tmp, make):
     tmp = Path(tmp)
     moves(tmp / "died moving", make)
@@ -67,6 +85,7 @@ def check_interrupted(tmp, make):
     quarantine(tmp / "died before the mark", make)
     packs(tmp / "7z", make)
     guests(tmp, make)
+    settings_in_use()
 
 
 def undone(root):

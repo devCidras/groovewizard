@@ -10,7 +10,7 @@ import json
 import os
 from dataclasses import asdict, fields, replace
 
-from .pipeline import APP_DIR, Options
+from .pipeline import APP_DIR, Options, replace_file
 
 PATH = os.path.join(APP_DIR, "config.json")
 
@@ -33,11 +33,16 @@ def _read():
 
 
 def _write(cfg):
-    os.makedirs(APP_DIR, exist_ok=True)
+    """False when it can't be written now (in use, disk full): the old settings stay and the caller goes on."""
     tmp = PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(cfg, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, PATH)
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, ensure_ascii=False, indent=2)
+        replace_file(tmp, PATH)
+    except OSError:
+        return False
+    return True
 
 
 class _Blob(ctypes.Structure):
@@ -117,8 +122,7 @@ def save(changed_opts, changed_keys):
     # a key that couldn't be opened and is still empty in the window keeps its old sealed value
     cfg.update(opcoes=asdict(opts), chaves={k: (_UNREADABLE[k] if not v and k in _UNREADABLE else _seal(v))
                                             for k, v in keys.items()})
-    _write(cfg)
-    return True
+    return _write(cfg)
 
 
 def clear_key(name):
@@ -130,8 +134,7 @@ def clear_key(name):
     keys = cfg.get("chaves") if isinstance(cfg.get("chaves"), dict) else {}
     keys.pop(name, None)
     cfg["chaves"] = keys
-    _write(cfg)
-    return True
+    return _write(cfg)
 
 
 def get(key, default=None):
@@ -144,5 +147,4 @@ def put(key, value):
     if cfg is None:
         return False
     cfg[key] = value
-    _write(cfg)
-    return True
+    return _write(cfg)

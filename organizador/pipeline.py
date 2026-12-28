@@ -141,6 +141,18 @@ READINGS, READINGS_VERSION = "leituras.json", 1  # bump the version when read_in
 _READINGS_LOCK = threading.Lock()
 
 
+def replace_file(tmp, path):
+    """os.replace for the app's own files. An antivirus or the search index may have the file open right after it was
+    written: worth a short wait."""
+    for wait in (.05, .1, .2, .4, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def _write_json(path, obj):
     """Atomic: a crash leaves the old file, never half a file."""
     tmp = path + ".tmp"
@@ -148,7 +160,7 @@ def _write_json(path, obj):
         json.dump(obj, fh, ensure_ascii=False)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 def _read_json(path, default):

@@ -1109,8 +1109,8 @@ class Window(QMainWindow):
         self.shutdown_toggle.setChecked(False)
         note = ""
         if errs:
-            path = os.path.join(data_dir_for(self.folder.text()), "avisos.txt")
             try:
+                path = os.path.join(data_dir_for(self.folder.text().strip()), "avisos.txt")
                 with open(path, "w", encoding="utf-8", errors="replace") as fh:
                     fh.write("\n".join(errs) + "\n")
                 note = "\n\n" + t("shut.warnings", n=len(errs), path=path)

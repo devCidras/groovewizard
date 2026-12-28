@@ -9,7 +9,7 @@ import unicodedata
 import mutagen
 from mutagen.aiff import AIFF, AIFFFile, error as AIFFError
 from mutagen.flac import FLAC
-from mutagen.id3 import TCON, TIT2, TPE1
+from mutagen.id3 import TCON, TIT2, TPE1, TYER
 from mutagen.id3._file import find_id3v1
 from mutagen.id3._util import BitPaddedInt
 from mutagen.mp3 import MP3
@@ -81,9 +81,9 @@ def _id3_frames_fit(file, remaining, version):
     return True
 
 
-def _load_aiff(file, filename):
+def _load_aiff(file, filename, **options):
     try:
-        return AIFF(file, filename=filename)
+        return AIFF(file, filename=filename, **options)
     except AIFFError:
         # Some exports advertise more ID3 padding than fits in the enclosing AIFF chunk.
         file.seek(0)
@@ -102,7 +102,7 @@ def _load_aiff(file, filename):
         if not 0 <= available < BitPaddedInt(header[6:]) or not _id3_frames_fit(file, available, header[3]):
             raise
         file.seek(0)
-        return AIFF(_AIFFTagReader(file, chunk.data_offset, available), filename=filename)
+        return AIFF(_AIFFTagReader(file, chunk.data_offset, available), filename=filename, **options)
 
 
 if os.name == "nt":
@@ -595,18 +595,23 @@ def artists_key(a):
     return " + ".join(sorted(keys)) or unicodedata.normalize("NFKC", a).casefold().strip()
 
 
+# 'Movement Original Mix', 'Movement - Original Mix': the version without its brackets
+_VERSION_END = re.compile(r"(?<=[^\s–—-])[\s–—-]+((?:(?:extended|original|club|radio)\s+)+(?:mix|edit|version))\s*$", re.I)
+
+
+def bracketed(title):
+    """'Movement Original Mix' and 'Movement - Original Mix' -> 'Movement (Original Mix)'."""
+    return _VERSION_END.sub(r" (\1)", title)
+
+
 def title_key(t, merge_versions=True):
-    t = JUNK.sub("", t)
+    t = bracketed(JUNK.sub("", t))
     # A featured singer can identify a different recording, so keep the name in the key.
     t = re.sub(r"[\(\[]\s*(?:feat|ft)\.?\s*([^\)\]]*)[\)\]]|\s(?:feat|ft)\.?\s+([^\(\[]*)",
                lambda m: " feat " + (m.group(1) or m.group(2) or ""), t, flags=re.I)
     rx = VERSION if merge_versions else VERSION_STRICT
     while rx.search(t):
-        t = rx.sub("", t)
-    if merge_versions:
-        t = re.sub(r"\s*[-–—]\s*(?:extended|original|club|radio)\s+(?:mix|edit|version)\s*$", "", t, flags=re.I)
-    else:
-        t = re.sub(r"\s*[-–—]\s*(?:extended|original)\s+(?:mix|version)\s*$", "", t, flags=re.I)
+        t = bracketed(rx.sub("", t))
     return norm(t)
 
 
@@ -674,7 +679,7 @@ def pack_file_name(path, info):
     The version comes from the title tag, else from the current file name; none is invented. If the old name says
     'extended' and the new one would not, the file keeps its name (dedupe prefers Extended by name)."""
     a = _CATALOGUE_ARTIST.sub(r"\1\2", strip_sites(info.get("artist") or "")).strip()
-    t = _clean_title(strip_sites(info.get("title") or ""), info.get("bpm")).strip()
+    t = bracketed(_clean_title(strip_sites(info.get("title") or ""), info.get("bpm")).strip())
     if not (a and t):
         return None
     if not _REMIX.search(t):  # 'Groove' in the tag, 'Groove (Extended Mix)' in the file name
@@ -744,7 +749,7 @@ def site_free_name(path):
 def version_label(path, info=None):
     """'extended mix', 'radio edit', 'x remix'... from the title (tag, else file name); '' when none."""
     at = artist_title(path, info)
-    found = _REMIX.findall(at[1]) if at else []
+    found = _REMIX.findall(bracketed(at[1])) if at else []
     return norm(found[-1]) if found else ""
 
 
@@ -780,7 +785,7 @@ def search_terms(path):
     # joins only between names, as in artists_key: 'X-Press 2', 'Lil Nas X' and 'Ft. Lauderdale' are whole names
     joins = r",|&|[\s(\[]+(?:feat|ft|featuring)\b\.?|\s+x\s+"
     a = next((p.strip() for p in re.split(joins, a, flags=re.I) if p.strip()), a.strip())
-    t = VERSION.sub("", JUNK.sub("", t))
+    t = VERSION.sub("", bracketed(JUNK.sub("", t)))
     t = without_guests(t)
     a, t = (s.encode("utf-8", "replace").decode() for s in (a, t))  # half an emoji in a file name can't be sent
     return (a, t) if a and t else None
@@ -892,8 +897,31 @@ def _id3v1(path):
         return fh.read()
 
 
+# Mutagen gives these the names of ID3v2.4 when it loads a file (TYER -> TDRC...) and drops the ones without one.
+_RENAMED_FRAMES = ("TYER", "TDAT", "TIME", "TDRC", "TORY", "TDOR", "IPLS", "TIPL", "TMCL", "RVAD", "EQUA", "TRDA", "TSIZ",
+                   "CHAP", "CTOC")
+
+
+def _keep_stored_frames(f, ext, v2_version):
+    """The app never edits those frames: they go back as the file has them. An ID3v2.3 tag with the year under its v2.4
+    name (versions up to 1.11.4 left it like that) gets the v2.3 one too, for programs that only look there."""
+    with open(f.filename, "rb") as fh:
+        load = _load_aiff if ext == ".aiff" else type(f)
+        stored = load(fh, filename=f.filename, translate=False).tags
+    if stored is not None:
+        for name in _RENAMED_FRAMES:
+            f.tags.setall(name, stored.getall(name))
+    if v2_version == 3 and "TYER" not in f.tags and "TDRC" in f.tags:
+        year = next((d.year for d in f.tags["TDRC"].text if d.year), None)
+        if year:
+            f.tags.add(TYER(encoding=0, text=[f"{year:04d}"]))
+
+
 def _save(f, ext, v2_version=None, *, id3v1=None):
     options = {"v2_version": v2_version} if ext in ID3_EXT and v2_version in (3, 4) else {}
+    if options:
+        options["v23_sep"] = None  # several values in one field stay apart: "A/B" would be another artist
+        _keep_stored_frames(f, ext, v2_version)
     if id3v1 is None:
         f.save(**options)
         return
@@ -988,15 +1016,16 @@ def snapshot_matches(path, snap):
         return current is None and not snap
     if any(_pack_snapshot(current[:size]) == snap for size in range(len(current), 1, -1)):
         return True
-    if current[0] or current[1] is None:
+    if current[1] is None:
         return False
-    # Older FLAC snapshots followed the Vorbis comment dictionary's process-dependent key order.
+    # Same fields in another order: ID3 frames are sorted when saved, and older FLAC snapshots followed the Vorbis
+    # comment dictionary's process-dependent key order.
     try:
         id3, recorded, *metadata = _unpack_snapshot(snap)
     except (EOFError, TypeError, ValueError, pickle.UnpicklingError):
         return False
     actual = current[1]
-    return (not id3 and isinstance(recorded, dict) and tuple(metadata) == current[2:2 + len(metadata)]
+    return (id3 == current[0] and isinstance(recorded, dict) and tuple(metadata) == current[2:2 + len(metadata)]
             and recorded.keys() == actual.keys()
             and all(_pack_snapshot(recorded[k]) == _pack_snapshot(actual[k]) for k in actual))
 

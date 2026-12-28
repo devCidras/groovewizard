@@ -2502,6 +2502,11 @@ def test_new_only_folder_check_is_debounced():
     window.close()
 
 
+def test_tag_fidelity():
+    from tag_fidelity_checks import check_tag_fidelity
+    check_tag_fidelity(os.path.join(TMP, "fidelity"))
+
+
 if __name__ == "__main__":
     try:
         for name, test in list(globals().items()):  # every test above: a list kept by hand had missed some
