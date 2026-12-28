@@ -1,5 +1,6 @@
 """Public RSS headlines and local artist matching. Requests only go to these feed URLs."""
 import datetime as dt
+import functools
 import html
 import http.client
 import os
@@ -86,7 +87,7 @@ def parse_feed(data, source):
         summary = description[:1000]
         keywords = " ".join(c.text or "" for c in item.findall("category"))
         text = words(" ".join((title, summary, keywords)))
-        tokens = set(text.split())
+        tokens = set(re.sub(r"\btech house\b", " ", text).split())  # a music genre, not technology
         groups = []
         if in_portugal(text):
             groups.append("portugal")
@@ -98,7 +99,7 @@ def parse_feed(data, source):
                                 "releases", "single", "lancamento", "lanca", "disco", "tracks", "faixa"}):
             groups.append("music")
         articles.append(dict(title=title, url=url, source=source, date=timestamp, text=text, groups=groups,
-                             summary=teaser(description)))
+                             summary=teaser(description), body=summary))
     return articles
 
 
@@ -121,7 +122,7 @@ def cached_news():
         articles = [a for a in batch["articles"] if isinstance(a, dict) and a.get("source") == source
                     and all(isinstance(a.get(k), str) for k in ("url", "title", "text"))
                     and a["url"].startswith(("https://", "http://")) and isinstance(a.get("groups"), list)
-                    and isinstance(a.get("summary", ""), str)  # absent in the cache of older versions
+                    and all(isinstance(a.get(k, ""), str) for k in ("summary", "body"))  # absent in older caches
                     and isinstance(a.get("date"), int) and 0 <= a["date"] < 4102444800]
         clean[source] = {"updated": batch["updated"], "articles": articles}
     return clean
@@ -170,8 +171,59 @@ def artist_index(tracks):
     return index
 
 
+@functools.lru_cache(maxsize=2048)
+def _written(text):
+    """[(word, starts like a name, follows the previous word with nothing but a space or hyphen)]."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    out, end = [], None
+    for m in re.finditer(r"[^\W_]+", plain):
+        out.append((m.group().casefold(), not m.group()[0].islower(), end is not None and not plain[end:m.start()].strip(" -")))
+        end = m.end()
+    return out
+
+
+def _parts(article):
+    return article["title"], article.get("body") or article.get("summary", "")
+
+
+def common_words(articles):
+    """Words the news themselves write in lower case: 'and', 'first', 'off'... are also names of artists."""
+    return {word for a in articles for part in _parts(a) for word, name, _ in _written(part) if not name}
+
+
+def artists_in(article, names, lengths, common):
+    """The artists of the library an article is about. They must be written as names: an artist called 'And' or 'Front'
+    is not in every headline with that word, nor is 'James' in one about James Blake."""
+    found = set()
+    for part in _parts(article):
+        tokens = _written(part)
+        titled = sum(name for _, name, _ in tokens) > .7 * len(tokens)  # Every Word Of The Headline Like This
+        taken = 0  # end of the last match: the longest name at each place counts, not the ones inside it
+        for i in range(len(tokens)):
+            for n in sorted(lengths, reverse=True):
+                here = tokens[i:i + n]
+                if len(here) < n or i + n <= taken or (phrase := " ".join(w for w, _, _ in here)) not in names:
+                    continue
+                if n == 1:
+                    word, name, joined = here[0]
+                    # 'New York' and 'Joy Orbison' are not York nor Orbison; 'Watch Fisher' may only open the sentence
+                    before = (joined and tokens[i - 1][1] and tokens[i - 1][0] not in ("the", "dj", "mc")
+                              and (tokens[i - 1][0] not in common or tokens[i - 1][2]))
+                    after = i + 1 < len(tokens) and tokens[i + 1][2] and tokens[i + 1][1]
+                    ok = (name and len(word) > 1 and not word.isdigit() and word not in common
+                          and (titled or not (before or after)))
+                else:
+                    own = [name for w, name, _ in here if w not in common]
+                    ok = bool(own) and all(own) or not titled and all(name for _, name, _ in here)
+                if ok:
+                    found.add(phrase)
+                    taken = i + n
+                    break
+    return found
+
+
 def mentions(text, names, lengths):
-    """Look up headline phrases in the local index, independent of the size of the music collection."""
+    """The phrases of a normalized text that are in names, whatever they mean: for names the user typed."""
     tokens = text.split()
     return {phrase for length in lengths for i in range(len(tokens) - length + 1)
             if (phrase := " ".join(tokens[i:i + length])) in names}

@@ -100,6 +100,15 @@ def check_dj_tools(tmp, make):
     assert saved["tracks"][lib.playlist_path(b)] == []
     assert lib.playlist_description(saved, b) != lib.playlist_description(saved, missing)
     assert lib.saved_map(str(root), lib.PLAYLIST_FILE) == saved
+    cut = root.parent / "cut short.xml"
+    for content in (Path(filename).read_bytes()[:-30], b"", b"\x00\xff not xml"):
+        cut.write_bytes(content)
+        try:
+            lib.import_playlists(str(root), cut)
+            raise AssertionError("accepted a broken export")
+        except ValueError as e:
+            assert str(e) == pl.t("dj.bad_xml")  # words the user understands, not the parser's
+    assert lib.saved_map(str(root), lib.PLAYLIST_FILE) == saved
 
     app = QApplication.instance() or QApplication([])
     plan = PlanDialog([("dup", b, a)], str(root), details=details)

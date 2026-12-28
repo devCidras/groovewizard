@@ -164,7 +164,10 @@ def playlist_path(value):
 
 
 def import_playlists(root, filename, cancel=None):
-    tree = ET.parse(filename).getroot()
+    try:
+        tree = ET.parse(filename).getroot()
+    except (ET.ParseError, LookupError) as e:  # not XML, or an export cut short
+        raise ValueError(t("dj.bad_xml")) from e
     collection, lists = tree.find("COLLECTION"), tree.find("PLAYLISTS")
     if tree.tag != "DJ_PLAYLISTS" or collection is None or lists is None:
         raise ValueError(t("dj.bad_xml"))

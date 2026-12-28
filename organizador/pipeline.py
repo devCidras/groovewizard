@@ -1176,10 +1176,11 @@ class Organizer:
         # without 'Artist - Title' names only the site comes out: the question must say so
         kind = "new_sites" if all(n == clean_file_name(p, infos[p]["artist"], infos[p]["bpm"])
                                   for p, n in outside.items()) else "new"
-        if outside and not (self.ask_rename and self.ask_rename(sorted(outside.items()), kind)):
-            for p in outside:  # "No": known from now on, never asked again
+        answer = bool(outside and self.ask_rename) and self.ask_rename(sorted(outside.items()), kind)
+        if outside and not answer:
+            for p in outside if answer is not None else ():  # "No": known from now on, never asked again
                 self._settle(p)
-            outside = {}
+            outside = {}  # None: nobody was there to answer, so they stay new and the next run asks again
         # tracks you already had: the site comes out of the name only after a yes (asked every run while it's on)
         if sites and not (self.ask_rename and self.ask_rename(sorted(sites.items()), "sites")):
             sites = {}
@@ -2575,6 +2576,13 @@ def _undo_last(root, progress, cancel, protected=(), *, expected=None):
     extracted_value = _read_json(os.path.join(data, "extraidos.json"), [])
     extracted = set(extracted_value) if isinstance(extracted_value, list) else set()
     extraction_dirs = {os.path.normcase(r[2]) for _, r in todo if r[0] == "extraido"}
+    unpacked = set()
+    for _, r in todo:
+        if r[0] == "extraido" and len(r) > 3:
+            try:
+                unpacked.update(os.path.normcase(os.path.join(r[2], rel)) for rel in json.loads(r[3]))
+            except (ValueError, TypeError):
+                pass  # reported when that entry's turn comes, after the rest is undone
     returned_path = path + ".returned"
     returned = {}
     if extraction_dirs and os.path.exists(returned_path):
@@ -2691,8 +2699,9 @@ def _undo_last(root, progress, cancel, protected=(), *, expected=None):
                     key = os.path.normcase(a)
                     returned_to_pack = kind in ("quarentena", "mover") and any(
                         _inside(key, folder) for folder in extraction_dirs)
-                    if returned_to_pack or (key in returned and kind in ("tags", "capa", "capa_fora")):
-                        # Undoing tags can change the file ID. Keep proof for an interrupted retry too.
+                    if returned_to_pack or (key in returned or key in unpacked) and kind in ("tags", "capa", "capa_fora"):
+                        # Editing tags and undoing it change the file ID, also of a track that never left the pack's
+                        # folder. Keep proof for an interrupted retry too.
                         returned[key] = _file_identity(a)
                         with open(returned_path, "a", encoding="utf-8") as receipt:
                             receipt.write(json.dumps([key, returned[key]], ensure_ascii=True) + "\n")

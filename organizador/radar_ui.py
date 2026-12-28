@@ -181,6 +181,7 @@ class RadarPage(QWidget):
         self.city.setVisible(category == "portugal")
         lengths = {len(k.split()) for k in self.index}
         follow_lengths = {len(k.split()) for k in follows}
+        common = radar.common_words(by_url.values()) if self.index else set()
         self.matches = []
         for a in sorted(by_url.values(), key=lambda v: v["date"], reverse=True):
             if category == "portugal":
@@ -188,7 +189,7 @@ class RadarPage(QWidget):
                     continue
             elif category != "all" and category not in a["groups"]:
                 continue
-            names = radar.mentions(a["text"], self.index, lengths)
+            names = radar.artists_in(a, self.index, lengths, common) if self.index else set()
             if self.mine.isChecked() and not names:
                 continue
             if self.follow_only.isChecked() and not radar.mentions(a["text"], follows, follow_lengths):

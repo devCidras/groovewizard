@@ -188,6 +188,19 @@ class StepRow(QWidget):
         self.state.setText(text if text is not None else t("state." + state))
 
 
+ANSWER_SECONDS = 300  # with 'Shut down when done' on, how long a question waits for somebody
+
+
+def keep_awake():
+    """Windows only counts the keyboard and mouse as activity, and would put the PC to sleep in the middle of a long
+    run. Lasts until the calling thread ends."""
+    import ctypes
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000001))  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    except AttributeError:
+        pass  # not Windows
+
+
 class Worker(QObject):
     progress = Signal(str, int, int, str)
     finished = Signal(str, object, object)  # kind, report, errors
@@ -221,6 +234,7 @@ class Worker(QObject):
 
     def run(self):
         emit = lambda step, i, n, msg="": self.progress.emit(step, i, n, msg)
+        keep_awake()
         try:
             if self.kind == "undo":
                 rep, errs = undo_until(self.opts.root, self.extra["until"], emit, self.cancel, self.opts.protected,
@@ -1054,7 +1068,17 @@ class Window(QMainWindow):
                           QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, self)
         box.setDefaultButton(QMessageBox.No)
         box.setDetailedText("\n".join(f"{os.path.basename(p)}  →  {name}" for p, name in items))
+        late = QTimer(box, singleShot=True, interval=ANSWER_SECONDS * 1000)
+        late.timeout.connect(box.reject)
+        if self.shutdown_toggle.isChecked():  # probably nobody here: never wait all night with the PC on
+            box.setInformativeText(t("rename.timeout", m=ANSWER_SECONDS // 60))
+            late.start()
+        waiting = late.isActive()
         choice = box.exec()
+        if waiting and not late.isActive():
+            self.log.appendPlainText(t("rename.unanswered"))
+            worker.answer(None)
+            return
         if choice == QMessageBox.Cancel:
             self.do_cancel()
         worker.answer(choice == QMessageBox.Yes)

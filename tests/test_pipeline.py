@@ -2158,6 +2158,16 @@ def test_interrupted():
     check_interrupted(TMP, make)
 
 
+def test_unattended():
+    from unattended_checks import check_unattended
+    check_unattended(TMP, make)
+
+
+def test_radar_names():
+    from radar_names_checks import check_radar_names
+    check_radar_names()
+
+
 def test_audit_fixes():
     from audit_fixes import check_audit_fixes
     check_audit_fixes(TMP, make)
@@ -2494,62 +2504,9 @@ def test_new_only_folder_check_is_debounced():
 
 if __name__ == "__main__":
     try:
-        test_rules()
-        test_genre_spelling_preview_and_undo()
-        test_guards()
-        test_versions_option()
-        test_update_versions()
-        test_duplicate_rules()
-        test_reviewed_duplicates()
-        test_duplicate_content_check()
-        test_duplicate_mp3_tags_only()
-        test_duplicate_mp3_keeper_quality()
-        test_lock()
-        test_quarantine_ownership()
-        test_full_run_and_undo()
-        test_rename_packs()
-        test_new_tracks_outside_inbox()
-        test_protected_and_skip()
-        test_only_new()
-        test_compound_genres_in_packs()
-        test_appended_bpm_cleanup()
-        test_numbered_copy_cleanup_and_conflicts()
-        test_inbox_name_conflicts_preview_and_undo()
-        test_undo_history_and_report()
-        test_undo_retried_tag_edit()
-        test_site_names()
-        test_genre_spam_and_numbers()
-        test_genre_uses_first_valid_value()
-        test_bare_site_edges()
-        test_clean_sites_preserves_title_and_artist()
-        test_unticked_on_first_run_stay_known()
-        test_same_size_new_track()
-        test_covers()
-        test_undo_mp3_id3v1()
-        test_audio_format_and_aiff_padding()
-        test_covers_all_with_only_new()
-        test_old_step_scopes()
-        test_review_fixes()
-        test_site_covers()
-        test_bpm()
-        test_audit_names_config_and_online()
-        test_musicbrainz_escapes_search_and_caches_bad_items()
-        test_free_genre_sources()
-        test_online_genre_specificity()
-        test_discogs_styles_match_artist()
-        test_discogs_image_cache_write_failure()
-        test_audit_pipeline_and_undo()
-        test_gui_settings()
-        test_audit_7z_update_and_dialogs()
-        test_gui_preview_state()
-        test_installer_launch_failure_restores_update_button()
-        test_shutdown_retry_and_failure_dialog()
-        test_new_only_folder_check_is_debounced()
-        test_cancel_reopen_and_undo()
-        test_deep_audit_regressions()
-        test_concurrent_move_and_undo_conflicts()
-        test_dj_tools()
-        test_audit_fixes()
+        for name, test in list(globals().items()):  # every test above: a list kept by hand had missed some
+            if name.startswith("test_"):
+                test()
         print("ok")
     finally:
         if os.environ.get("GROOVEWIZARD_TEST_TMP"):

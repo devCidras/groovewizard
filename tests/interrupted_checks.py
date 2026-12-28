@@ -63,6 +63,7 @@ def check_interrupted(tmp, make):
     tags(tmp / "died editing", make)
     undoing(tmp / "died undoing", make)
     unpacking(tmp / "died unpacking", make)
+    stuck_in_the_inbox(tmp / "protected genre", make)
     quarantine(tmp / "died before the mark", make)
     packs(tmp / "7z", make)
     guests(tmp, make)
@@ -142,6 +143,21 @@ def unpacking(root, make):
     half.mkdir()
     pl.Organizer(options(root)).run()
     assert [d.name for d in box.iterdir() if d.is_dir()] == [half.name]  # only the app's own folder is cleared
+
+
+def stuck_in_the_inbox(root, make):
+    """A track of a pack that could not leave the pack's folder, but had its tags cleaned there, is still the pack's."""
+    make(str(root / "Techno" / "Techno" / "X - Y.wav"), 2, "X", "Y", "Techno")
+    box = root / "_entrada"
+    make(str(box / "x.wav"), 1, "Ana www.djsoundtop.com", "Luz", "Techno")
+    with zipfile.ZipFile(box / "Pack.zip", "w") as z:
+        z.write(box / "x.wav", "Ana - Luz.wav")
+    os.remove(box / "x.wav")
+    before = tree(root)
+    pl.Organizer(options(root, clean_sites=True, write_tags=True, protected=[str(root / "Techno")])).run()
+    assert read_info(str(box / "Pack" / "Ana - Luz.wav"))["artist"] == "Ana"
+    undone(root)
+    assert tree(root) == before, tree(root)
 
 
 def quarantine(root, make):

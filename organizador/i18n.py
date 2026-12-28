@@ -322,6 +322,8 @@ S = {
     "rep.renamed": {"pt": "faixas novas com nome Artista - Título", "en": "new tracks renamed Artist - Title"},
     "rep.rename_pending": {"pt": "faixas novas a renomear Artista - Título", "en": "new tracks to rename Artist - Title"},
     "rep.rename_ask": {"pt": "faixas novas que não vieram de um pack (vai perguntar antes de mudar o nome)", "en": "new tracks that didn't come from a pack (you'll be asked before renaming)"},
+    "rename.timeout": {"pt": "O PC vai desligar-se no fim. Se não responderes em {m} minutos, continuo sem mudar estes nomes e pergunto na próxima vez.", "en": "The PC will shut down when done. If you don't answer within {m} minutes, I go on without changing these names and ask next time."},
+    "rename.unanswered": {"pt": "Ninguém respondeu: os nomes ficaram como estavam. A próxima organização pergunta outra vez.", "en": "Nobody answered: the names stay as they were. The next run asks again."},
     "rename.title": {"pt": "Faixas novas", "en": "New tracks"},
     "newsites.title": {"pt": "Faixas novas", "en": "New tracks"},
     "newsites.ask": {"pt": "Há {n} faixas novas com nomes de ficheiro a limpar.\n\nLimpar os nomes? Se alguma já estiver no rekordbox / Serato, escolhe Não para manter o caminho atual. A lista está em Mostrar detalhes.", "en": "There are {n} new tracks with file names to clean up.\n\nClean up the names? Choose No to keep the current paths if any tracks are already in rekordbox / Serato. The list is under Show Details."},
