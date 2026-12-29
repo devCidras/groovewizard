@@ -51,10 +51,12 @@ HELP = {
 <h3>O que a app faz às faixas</h3>
 <ul>
   <li><b>Género:</b> cada faixa vai para a pasta do seu género (ex.: <code>House\\Tech House</code>). Se a faixa não
-      disser o género, usa o nome do pack; se não houver nada, vai para <code>Sem Genero</code>, separada por BPM.
+      disser o género, usa o que estiver no nome do remix (ex.: <i>Schranz Edit</i>) ou o nome do pack; se não
+      houver nada, vai para <code>Sem Genero</code>, separada por BPM.
       Se a faixa não traz o BPM, a app mede-o (exceto M4A); sem batida clara vai para <code>BPM desconhecido</code>.</li>
   <li><b>Repetidas:</b> a app sugere guardar a Extended ou a versão mais longa. Se os ficheiros tiverem conteúdo
-      diferente, a remoção precisa de ser marcada na pré-visualização.</li>
+      diferente, a remoção precisa de ser marcada na pré-visualização. As cópias idênticas que vêm dentro de um
+      pack saem sozinhas para a quarentena, porque a pré-visualização não vê o que está dentro dos packs.</li>
   <li><b>Outros:</b> géneros de uma lista fixa (Pop, Hardstyle, Blues, Dub…) ficam juntos em <code>Outros</code>.</li>
   <li><b>Tags:</b> grava o género dentro da faixa e tira nomes de sites (ex.: <code>www.djsoundtop.com</code>) do
       título, álbum e comentários.</li>
@@ -146,10 +148,12 @@ HELP = {
 <h3>What the app does to your tracks</h3>
 <ul>
   <li><b>Genre:</b> each track goes to the folder of its genre (e.g. <code>House\\Tech House</code>). If the track has
-      no genre, the pack name is used; with nothing at all it goes to <code>No Genre</code>, split by BPM.
+      no genre, the one in the remix name (e.g. <i>Schranz Edit</i>) or the pack name is used; with nothing at all
+      it goes to <code>No Genre</code>, split by BPM.
       If a track doesn't have its BPM, the app measures it (except M4A); with no clear beat it goes to <code>BPM unknown</code>.</li>
   <li><b>Duplicates:</b> the app suggests keeping the Extended or the longest version. If the contents differ,
-      the removal needs to be ticked in Preview.</li>
+      the removal needs to be ticked in Preview. Identical copies that come inside a pack go to quarantine by
+      themselves, because Preview does not look inside packs.</li>
   <li><b>Other:</b> genres on a fixed list (Pop, Hardstyle, Blues, Dub…) go together in <code>Other</code>.</li>
   <li><b>Tags:</b> saves the genre inside the track and removes website names (e.g. <code>www.djsoundtop.com</code>)
       from the title, album and comments.</li>

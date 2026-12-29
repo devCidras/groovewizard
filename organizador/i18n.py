@@ -162,7 +162,7 @@ S = {
     "opt.organize": {"pt": "Arrumar por género", "en": "Sort by genre"},
     "opt.organize_d": {"pt": "Põe cada faixa na pasta do seu género. Se a faixa não disser o género, usa o nome do pack.", "en": "Puts each track in the folder of its genre. If the track has no genre, the pack name is used."},
     "opt.dedupe": {"pt": "Remover repetidas", "en": "Remove duplicates"},
-    "opt.dedupe_d": {"pt": "Envia cópias idênticas para a quarentena. Nas MP3, conta como idêntica uma cópia com o mesmo som e tags diferentes. Usa a pré-visualização para ouvir e aprovar as possíveis repetidas.", "en": "Send identical copies to quarantine. For MP3s, a copy with the same audio and different tags counts as identical. Use Preview to listen to and approve possible duplicates."},
+    "opt.dedupe_d": {"pt": "Envia cópias idênticas para a quarentena. Uma cópia com o mesmo som e tags diferentes conta como idêntica (exceto M4A). Usa a pré-visualização para ouvir e aprovar as possíveis repetidas.", "en": "Send identical copies to quarantine. A copy with the same audio and different tags counts as identical (except M4A). Use Preview to listen to and approve possible duplicates."},
     "opt.online": {"pt": "Procurar género online", "en": "Look up genres online"},
     "opt.online_d": {"pt": "Para as faixas sem género, pergunta às fontes online qual é: MusicBrainz e as que tiverem chave.", "en": "For tracks without a genre, asks the online sources what it is: MusicBrainz and those with a key."},
     "opt.bpm_folders": {"pt": "Separar por BPM", "en": "Split by BPM"},

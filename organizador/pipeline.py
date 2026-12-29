@@ -32,7 +32,8 @@ from .i18n import t
 from .capas import SiteCovers, repeated
 from .online import Deezer, Discogs, Lookup
 from .regras import ALIAS, FAMILY_OF, FOLDER_NAMES, GENERIC_CYRILLIC_GENRES, NO_GENRE, OTHER
-from .tags import (SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_file_name, clean_sites, fix_tags, genre_from_folder, genre_tag_choice,
+from .tags import (SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_file_name, clean_sites, fix_tags,
+                   genre_from_folder, genre_from_name, genre_tag_choice,
                    is_ambiguous_genre_tag, is_audio, normalize_genre, pack_file_name, raw_genre, read_info, remove_cover, restore, search_terms,
                    set_cover, snapshot, already_restored, snapshot_matches, track_key, version_label, cover_digest, pictures,
                    picture_records, put_back_cover, shared_read_opener)
@@ -139,6 +140,7 @@ def has_completed_full_run(root):
 
 READINGS, READINGS_VERSION = "leituras.json", 1  # bump the version when read_info() answers something new
 _READINGS_LOCK = threading.Lock()
+_COPY_NUMBER = re.compile(r" ?\(\d{1,2}\)(?=\.\w+$)")
 
 
 def replace_file(tmp, path):
@@ -370,8 +372,8 @@ class DuplicateTrack:
     duration: float
     digest: bytes | None
     removable: bool
-    audio: bytes | None = None  # MP3s: digest of the audio only, so copies that differ only in tags match
-    sizes: tuple = ()  # whole file and, for MP3s, audio only
+    audio: bytes | None = None  # digest of the audio only, so copies that differ only in tags match
+    sizes: tuple = ()  # whole file and audio only
 
     def same_size(self, other):
         """A cheap sign that two copies are identical, before their contents are read. Never enough to remove one."""
@@ -410,6 +412,42 @@ def mp3_audio_range(path):
             if foot[:8] == b"APETAGEX":
                 end -= int.from_bytes(foot[12:16], "little") + (32 if foot[23] & 0x80 else 0)
     return (start, end) if start < end else None
+
+
+def audio_range(path):
+    """(start, end) of the sound in a track, without its tags. None when it can't be told apart from them (M4A, a
+    damaged file): then only whole-file equality counts."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in (".wav", ".aif", ".aiff", ".flac"):
+        return mp3_audio_range(path)
+    with open(path, "rb") as f:
+        end, head = os.fstat(f.fileno()).st_size, f.read(12)
+        if head[:4] == b"fLaC":
+            f.seek(4)
+            last = 0
+            while not last:
+                block = f.read(4)
+                if len(block) < 4:
+                    return None
+                last = block[0] & 0x80
+                f.seek(int.from_bytes(block[1:], "big"), 1)
+            return (f.tell(), end) if f.tell() < end else None
+        if head[:4] == b"RIFF" and head[8:] == b"WAVE":
+            order, sound = "little", b"data"
+        elif head[:4] == b"FORM" and head[8:] in (b"AIFF", b"AIFC"):
+            order, sound = "big", b"SSND"
+        else:
+            return None
+        for _ in range(1000):  # a damaged file must not keep us here
+            chunk = f.read(8)
+            if len(chunk) < 8:
+                break
+            size = int.from_bytes(chunk[4:], order)
+            if chunk[:4] == sound:
+                start = f.tell()
+                return (start, start + size) if 0 < size <= end - start else None
+            f.seek(size + (size & 1), 1)
+    return None
 
 
 def compatible_versions(version, duration, other_version, other_duration):
@@ -492,6 +530,7 @@ class Organizer:
         self.plan = []  # filled by preview(): (kind, path, detail) rows for the review list
         self.snapshot = None  # filled by preview(): library_snapshot() the list was made from
         self.dup_best = {}  # duplicate -> the copy that stays
+        self._dup_groups = {}  # duplicate -> every copy of that song, best first
 
     # ---------- helpers ----------
 
@@ -930,7 +969,7 @@ class Organizer:
                 if hit and hit[:2] == sig:
                     return dict(hit[2], artists=tuple(hit[2]["artists"]))
                 info = read_info(p)
-                span = mp3_audio_range(p)
+                span = audio_range(p)
                 info["audio_size"] = span[1] - span[0] if span else 0
                 after = os.stat(p)
                 if not info["unreadable"] and sig == [after.st_size, after.st_mtime_ns]:
@@ -1178,7 +1217,12 @@ class Organizer:
         if g == NO_GENRE:  # taken out of a guessed genre on purpose
             return NO_GENRE
         g = ALIAS.get(g) or g  # found online by an older version, in a folder that is now part of another
-        return normalize_genre(info["genre"]) or g or genre_from_folder(path, pack) or NO_GENRE
+        g = normalize_genre(info["genre"]) or g
+        if g:
+            return g
+        folder, name = genre_from_folder(path, pack), normalize_genre(genre_from_name(path) or "")
+        # a remix says more about itself than the pack it came in; a track already in a genre folder stays there
+        return (name or folder if self._in_inbox(path) else folder or name) or NO_GENRE
 
     def step_organize(self):
         files = [p for p in self.audio_files() if self._step_scope(p, self.opts.organize_all)
@@ -1324,14 +1368,14 @@ class Organizer:
         return None
 
     def _audio_key(self, path):
-        """Digest of an MP3's audio frames only (tags left out), or None. Remembers size and modified time
+        """Digest of a track's audio only (tags left out), or None. Remembers size and modified time
         from before reading, so _unchanged_since_hash can tell if the file changed afterwards."""
         if path not in self._audio_keys:
             digest = sig = None
             try:
                 st = os.stat(path)
                 sig = (st.st_size, st.st_mtime_ns)
-                span = mp3_audio_range(path)
+                span = audio_range(path)
                 digest = self._file_digest(path, *span) if span else None
             except OSError:
                 pass
@@ -1340,10 +1384,11 @@ class Organizer:
 
     @staticmethod
     def _audio_size(path, info):
-        """Bytes of audio in an MP3 (0: not one, -1: can't read it), noted in info when it did not come with the tags."""
-        if info.get("audio_size") is None:
+        """Bytes of audio (0: unknown, -1: can't read it), noted in info when it did not come with the tags.
+        Readings kept by versions up to 1.11.6 only have it for MP3s."""
+        if not info.get("audio_size"):
             try:
-                span = mp3_audio_range(path)
+                span = audio_range(path)
                 info["audio_size"] = span[1] - span[0] if span else 0
             except OSError:
                 return -1
@@ -1368,14 +1413,14 @@ class Organizer:
         return os.path.dirname(k) != os.path.normcase(self.root) and not self._in_inbox(p) and not any(
             k.startswith(os.path.normcase(self.target_dir(g)) + os.sep) for g in (NO_GENRE, OTHER))
 
-    def _duplicate_details(self, infos, *, review=False, contents=True, step="dedupe_scan"):
-        """Remember both recordings in every reviewable pair, including versions with different sizes.
-        Only copies with the size of another one (whole file, or audio of an MP3) can be identical: only those are read
+    def _duplicate_details(self, infos, copies=None, *, review=False, contents=True, step="dedupe_scan"):
+        """Remember every recording of the songs with duplicates (copies: only of these), whatever its version or size.
+        Only copies with the size of another one (whole file, or its audio) can be identical: only those are read
         in full. contents=False: not even those; whoever needs identical() reads that pair later."""
         self.dup_details = {}
         groups = defaultdict(set)
-        for p, keep in self.dup_best.items():
-            groups[keep].update((p, keep))
+        for p in self.dup_best if copies is None else copies:
+            groups[self._dup_groups[p][0]].update(self._dup_groups[p])
         total, done, reviewed = sum(map(len, groups.values())), 0, {}
         for paths in groups.values():
             stamps, counts = {}, Counter()
@@ -1413,10 +1458,15 @@ class Organizer:
         """Copies to remove (best kept: see _score). 'Only new tracks': only new copies are removed.
         Also fills self.dup_best (copy removed -> copy kept) for the review list."""
         groups = defaultdict(list)
+        names = {os.path.basename(p).casefold() for p in infos}
         for p, info in infos.items():
             if info["unreadable"] or os.path.normcase(p) in self._deferred_pairs:
                 continue
-            key = track_key(self._numbered_moves.get(p, p), self.opts.merge_versions, info)
+            name = self._numbered_moves.get(p, p)
+            plain = _COPY_NUMBER.sub("", name)
+            if os.path.basename(plain).casefold() in names:  # 'Luz (1).wav' next to 'Luz.wav': downloaded again
+                name = plain
+            key = track_key(name, self.opts.merge_versions, info)
             if key:
                 groups[key].append((p, info["duration"]))
 
@@ -1429,7 +1479,7 @@ class Organizer:
                     score[:3], payload_size, score[3], not self._in_inbox(origin), origin)
 
         out = []
-        self.dup_best = {}
+        self.dup_best, self._dup_groups = {}, {}
         for v in groups.values():
             self._check_cancel()
             if len(v) > 1 and any(self._step_scope(p, self.opts.dedupe_all) for p, _ in v):
@@ -1458,14 +1508,30 @@ class Organizer:
                           if self._step_scope(p, self.opts.dedupe_all) and os.path.normcase(p) not in self._deferred_members
                           and not self.left_alone(p, include_unticked=self._origin(p) in (self._reviewed_duplicates or {}))]
                 self.dup_best.update((p, ranked[0][0]) for p in losers)
+                self._dup_groups.update(dict.fromkeys(losers, [p for p, _ in ranked]))
                 out += losers
         if include_deferred and self._deferred_pairs:
             by_key = {os.path.normcase(p): p for p in infos}
             for path, keep in self._deferred_pairs.items():
                 if path in by_key and keep in by_key:
                     self.dup_best[by_key[path]] = by_key[keep]
+                    self._dup_groups[by_key[path]] = [by_key[keep], by_key[path]]
                     out.append(by_key[path])
         return out
+
+    def _pair_identical(self, copies, approved=(), same=DuplicateTrack.identical):
+        """Pair each copy with one that has the same contents, when there is one, even if the best copy of that song is
+        another recording: three equal MP3s next to a WAV are two too many. Of several alike, the one that already was in
+        a genre folder stays. approved: copies the user agreed to remove; another one like them goes for the same reason.
+        -> the copies that have a pair. Needs _duplicate_details()."""
+        paired = set()
+        for p in sorted(reversed(copies), key=lambda p: self._placed(self._origin(p))):
+            twin = next((q for q in self._dup_groups[p] if q != p and q not in paired
+                         and same(self.dup_details[p], self.dup_details[q])), None)
+            if twin:
+                paired.add(p)
+                self.dup_best[p] = self.dup_best[twin] if twin in approved else twin
+        return paired
 
     def step_dedupe(self, reviewed_only=False):
         # unticked tracks still count as copies (the list promised 'X goes, Y stays' even if Y was unticked),
@@ -1478,30 +1544,33 @@ class Organizer:
         infos = self._read_all(list(self.audio_files()) + kept, "dedupe_scan", reuse=reviewed_only)
         self._audio_keys = {}  # path -> (audio digest, (size, mtime) before reading)
         losers = [p for p in self.find_duplicates(infos) if os.path.exists(p)]
-        if self._reviewed_duplicates is None:
-            self._duplicate_details(infos)
-            identical = [p for p in losers if self.dup_details[p].identical(self.dup_details[self.dup_best[p]])]
-            if len(identical) < len(losers):
-                self.report["dups_review"] += len(losers) - len(identical)
-            losers = identical
-        else:
+        approved, unlisted = {}, losers
+        pending = {self._origin(p) for p in losers}
+        if self._reviewed_duplicates is not None:
             # Moves, renames and newly extracted tracks can change the match after Preview.
-            approved = []
-            pending = set(self._reviewed_duplicates) | {self._origin(p) for p in losers}
+            unlisted = []
+            pending.update(self._reviewed_duplicates)
             for p in losers:
-                original, best = self._origin(p), self.dup_best[p]
-                if self._reviewed_duplicates.get(original) == self._origin(best) and os.path.isfile(best):
-                    approved.append(p)
-                    pending.discard(original)
-            if pending:
-                self.report["dups_review"] += len(pending)
-            losers = approved
+                original = self._origin(p)
+                keep = self._reviewed_duplicates.get(original)
+                keep = keep and next((q for q in self._dup_groups[p] if q != p and self._origin(q) == keep), None)
+                if keep and os.path.isfile(keep):
+                    approved[p] = self.dup_best[p] = keep
+                elif not reviewed_only and self._in_inbox(original) and original not in self._start_paths:
+                    unlisted.append(p)  # it was still inside its pack when the list was made: nobody could tick it
+        self._duplicate_details(infos, unlisted)
+        identical = self._pair_identical(unlisted, approved)
+        losers = [p for p in losers if p in approved or p in identical]
+        losers.sort(key=lambda p: self.dup_best[p] not in approved and self.dup_best[p] not in identical)
+        pending -= {self._origin(p) for p in losers}
+        if pending:
+            self.report["dups_review"] += len(pending)
         for i, p in enumerate(losers, 1):
             self._tick("dedupe_remove", i, len(losers), os.path.basename(p))
             keep = self.dup_best[p]
             if not os.path.isfile(keep) or not self._unchanged_since_hash(p, keep):
                 self.report["dups_review"] += 1
-            elif self._expected_digests is not None and not all(
+            elif self._expected_digests is not None and p in approved and not all(
                     self._matches_reviewed_file(path) for path in (p, keep)):
                 self.report["dups_review"] += 1
                 self.errors.append(t("plan.stale") + " " + p)
@@ -1814,6 +1883,9 @@ class Organizer:
             return None, None  # not inside a genre folder
         # keep a more specific tag that maps to this folder (e.g. "Afro House" inside House)
         genre = canonical_genre_tag(here) or here
+        named = "" if raw.strip() else genre_from_name(p) or ""
+        if normalize_genre(named) == here:
+            genre = named  # 'Schranz', not just the folder it goes to (Hard Techno)
         if genre != raw and (normalize_genre(raw) != here or LIST_SEP.search(raw) or SPAM.search(raw)):
             return genre, "genre_tag_fixed"
         return None, None
@@ -1978,6 +2050,7 @@ class Organizer:
             dups = self.find_duplicates(infos)
             self._audio_keys = {}
             self._duplicate_details(infos, review=True, step="preview")
+            self._pair_identical(dups)
             rep["dups_pending"] = len(dups)
             self.plan += [("dup", p, self.dup_best[p]) for p in dups]
         if self.opts.bpm_folders:

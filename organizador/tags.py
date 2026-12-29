@@ -25,15 +25,15 @@ GENRE_KEYS = ("TCON", "genre", "GENRE", "\xa9gen")
 _MEDIA_EXT = {AIFF: ".aiff", FLAC: ".flac", MP3: ".mp3", MP4: ".m4a", WAVE: ".wav"}
 _ID3_FRAME_ID = re.compile(rb"[A-Z0-9]{4}")
 
-_SITE_TLDS = r"com|net|org|ru|info|to|cc|me|io|pl|club"
-_SITE_BRANDS = r"djsoundtop|4djsonline|sharing-db|whoplaymusic|electronicfresh|groovytunes"
+_SITE_TLDS = r"com|net|org|ru|info|to|cc|me|io|pl|club|pro"
+_SITE_BRANDS = r"djsoundtop|4djsonline|sharing-db|whoplaymusic|electronicfresh|groovytunes|heydj(?=\.pro)"
 _URL_SPAM = re.compile(_SITE_BRANDS, re.I)
 SPAM = re.compile(rf"https?:|www\.|[\w-]+\.(?:{_SITE_TLDS})\b|(?:{_SITE_BRANDS})", re.I)
 LIST_SEP = re.compile(r"[;|]|,(?![^()]*\))")  # not the comma of "Techno (Peak Time / Driving, Hard)"
 VERSION = re.compile(r"[\(\[]\s*(extended|original|radio|club)?\s*(mix|edit|version|extended)\s*[\)\]]", re.I)
 # strict mode: only Original/Extended are the same arrangement; Radio Edit / Club Mix stay separate tracks
 VERSION_STRICT = re.compile(r"[\(\[]\s*(extended|original)\s*(mix|version)?\s*[\)\]]", re.I)
-JUNK = re.compile(r"[\(\[]?\s*(www\.\S+|\S+\.(com|org|net)\b)\s*[\)\]]?|\[whoplaymusic\]", re.I)
+JUNK = re.compile(r"[\(\[]?\s*(www\.\S+|\S+\.(com|org|net)\b|heydj\.pro\b)\s*[\)\]]?|\[whoplaymusic\]", re.I)
 # "01. ", "1A - 145 - ", "[9A, 130] ", "01 " ; never "2-Step", "50.Cent" or "808_State".
 _NUMBER_PREFIX = r"(?:\d{1,3}[A-Za-z]?(?:\s+-\s+|[._)]\s+)|0\d\s+)"
 LEADING_NUM = re.compile(r"^\s*(\[[^\]]*\]\s*)?(?:" + _NUMBER_PREFIX + r")*")
@@ -249,6 +249,28 @@ def genre_from_folder(path, pack=None):
         for pat, g in FOLDER_RULES:
             if re.search(pat, name, re.I):
                 return g
+    return None
+
+
+_BEFORE_MIX = re.compile(r"(.*)\b(?:remix|rework|bootleg|refix|flip|edit|mix|vip)\b(.*)", re.I | re.S)
+_ONE_WORD_GENRES = {"schranz", "hardtechno", "techno", "trance", "psytrance", "dubstep", "hardgroove", "dnb", "d&b", "ukg"}
+_GENRE_NOUN = re.compile(r"\b(?:house|techno|trance|disco|garage|bass|dance|groove|schranz)\b", re.I)
+
+
+def genre_from_name(path):
+    """'Song (Someone Schranz Edit)' -> 'Schranz', for untagged files. Only a genre written right before the mix word, in
+    brackets or at the end of the name. 'House' or 'Dance' alone are too often part of a name (Beach House Remix)."""
+    stem = JUNK.sub("", os.path.splitext(os.path.basename(path))[0]).replace("_", " ")
+    outside = _BEFORE_MIX.fullmatch(re.sub(r"[(\[][^()\[\]]*[)\]]?", " ", stem))
+    found = [_BEFORE_MIX.fullmatch(part) for part in re.findall(r"[(\[]([^()\[\]]*)", stem)]
+    found.append(outside if outside and not outside[2].strip() else None)
+    for words in ([w for w in m[1].split() if re.search(r"[\w&]", w)] for m in found if m):
+        for n in range(min(4, len(words)), 0, -1):
+            name = " ".join(words[-n:])
+            if _GENRE_NOUN.search(name) if n > 1 else name.casefold() in _ONE_WORD_GENRES:
+                genre = canonical_genre_tag(name)
+                if genre:
+                    return genre
     return None
 
 

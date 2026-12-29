@@ -91,9 +91,10 @@ def catalogue(opts, cancel, duplicates=False, previous=None, *, background_index
         if duplicates:
             org._fresh = org._new_tracks()
             org._load_deferred()
-            org.find_duplicates(infos, include_deferred=True)
+            copies = org.find_duplicates(infos, include_deferred=True)
             org.snapshot = snapshot
             org._duplicate_details(infos, review=True, contents=False, step="review_compare")
+            org._pair_identical(copies, same=pl.DuplicateTrack.same_size)
     return tracks, org.dup_best, org.dup_details, snapshot
 
 

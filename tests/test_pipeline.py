@@ -2177,6 +2177,11 @@ def test_repeat_runs():
     check_repeat_runs(TMP, make)
 
 
+def test_pack_copies():
+    from pack_copies_checks import check_pack_copies
+    check_pack_copies(TMP, make)
+
+
 def test_interrupted():
     from interrupted_checks import check_interrupted
     check_interrupted(TMP, make)

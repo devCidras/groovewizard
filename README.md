@@ -41,7 +41,7 @@ A tecla **F1** abre a ajuda em qualquer separador.
 ### Se só queres remover repetidas
 
 1. Na lista da pré-visualização, ativa **Mostrar só repetidas** se houver outras ações. Seleciona um par. **Vai para a quarentena** e **Fica na biblioteca** mostram os dois nomes. Nos detalhes tens os caminhos completos, a versão e a duração, quando disponíveis.
-2. Ouve cada cópia. **Idênticas** assinala ficheiros com o mesmo som e vem marcado de origem. Nas MP3, as tags podem ser diferentes (por exemplo, uma cópia de outro pack com um site no género). Fica a cópia que já está na pasta do género. Uma **Possível repetida** fica desmarcada até decidires. Se preferires conservar a outra gravação, usa **Trocar a cópia que fica** quando o botão estiver disponível.
+2. Ouve cada cópia. **Idênticas** assinala ficheiros com o mesmo som e vem marcado de origem. As tags podem ser diferentes, exceto nas M4A (por exemplo, uma cópia de outro pack com um site no género). As cópias idênticas que vêm dentro de um pack não aparecem na lista, porque a pré-visualização não vê o que está dentro dos packs: vão para a quarentena quando organizas. Fica a cópia que já está na pasta do género. Uma **Possível repetida** fica desmarcada até decidires. Se preferires conservar a outra gravação, usa **Trocar a cópia que fica** quando o botão estiver disponível.
 3. Confirma **Enviar só as repetidas marcadas**. Antes de mover os ficheiros, a app volta a verificar o conteúdo das duas cópias. Para guardar uma decisão para outra sessão, abre **Biblioteca DJ → Por rever** e escolhe **Adiar**. Podes retomá-la em **Ver adiadas → Voltar a rever**.
 
 ### Biblioteca DJ e Radar DJ
@@ -58,7 +58,7 @@ O Radar consulta Mixmag, DJ Mag, Rádio Oxigénio e Digital DJ Tips ao abrires o
 ## O que faz
 
 1. **Descompacta os packs** que descarregaste (`.zip`, `.rar`, `.7z`, mesmo packs dentro de packs). Para `.rar` e `.7z` é preciso o [7-Zip](https://7-zip.org).
-2. **Arruma por género**: cada faixa vai para a pasta do seu género (ex.: `House/Tech House`). Se a faixa não disser o género, usa o nome do pack (ex.: "Best New Hard Techno" → `Techno/Hard Techno`). Se não houver nada, vai para `Sem Genero`. Se já existir lá outra faixa com o mesmo nome, a nova fica com um número no fim (ex.: `Intro (2).mp3`), para não ficar esquecida na `_entrada`.
+2. **Arruma por género**: cada faixa vai para a pasta do seu género (ex.: `House/Tech House`). Se a faixa não disser o género, usa o que estiver no nome do remix (ex.: "Schranz Edit") ou o nome do pack (ex.: "Best New Hard Techno" → `Techno/Hard Techno`). Se não houver nada, vai para `Sem Genero`. Se já existir lá outra faixa com o mesmo nome, a nova fica com um número no fim (ex.: `Intro (2).mp3`), para não ficar esquecida na `_entrada`.
 3. **Deteta repetidas** por artista, título e versão. A opção de juntar versões também permite comparar edições como *Radio Edit* e *Club Mix*. [Como comparar as cópias](#se-só-queres-remover-repetidas)
 4. **Procura o género online** das faixas que não o têm (MusicBrainz e, com chave, Discogs ou Last.fm). É uma estimativa, não uma garantia.
 5. **Separa por BPM** as faixas sem género (`BPM 122-128`, `BPM 128-135`, …). Se a faixa não traz o BPM, a app mede-o no áudio.
@@ -186,8 +186,8 @@ python app.py
 **What it does**
 
 - Unpacks the packs you download (zip/rar/7z, packs inside packs too; rar/7z need [7-Zip](https://7-zip.org)).
-- Puts each track in the folder of its genre (from the track's genre, else from the pack name). If a track with the same name is already there, the new one gets a number at the end (e.g. `Intro (2).mp3`), so it isn't left behind in `_entrada`.
-- Identical copies are selected by default. For MP3s, this includes copies with the same audio and different tags (for example, the same track from another pack with a website as its genre). The copy already in its genre folder stays. Artist and title matches, including Radio Edit and Club Mix when enabled, need your approval. Listen to both tracks, choose which copy stays and send just the selected duplicates to quarantine.
+- Puts each track in the folder of its genre (from the track's genre, else from the remix name, such as "Schranz Edit", or the pack name). If a track with the same name is already there, the new one gets a number at the end (e.g. `Intro (2).mp3`), so it isn't left behind in `_entrada`.
+- Identical copies are selected by default. Except for M4A, this includes copies with the same audio and different tags (for example, the same track from another pack with a website as its genre). Identical copies that come inside a pack are not on the list, because Preview does not look inside packs: they go to quarantine when you organize. The copy already in its genre folder stays. Artist and title matches, including Radio Edit and Club Mix when enabled, need your approval. Listen to both tracks, choose which copy stays and send just the selected duplicates to quarantine.
 - Looks up missing genres online (MusicBrainz and, with a key, Discogs or Last.fm) — an estimate, not a guarantee.
 - Splits tracks without a genre by BPM (measured from the audio when the track doesn't have it) and saves the genre inside each track.
 - Removes website names (e.g. `www.djsoundtop.com`, `djsoundtop.ru`) from tags, including the genre (with several values, such as `site; House`, the first real genre is kept), and website names and track numbers (`05. `) from new tracks' file names; can name new tracks `Artist - Title (Extended Mix)`. Tracks from packs change right away, other new tracks after you confirm; tracks you already had keep their name unless you turn on the option for old tracks (it asks first).
