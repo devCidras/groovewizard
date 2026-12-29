@@ -29,7 +29,7 @@ _SITE_TLDS = r"com|net|org|ru|info|to|cc|me|io|pl|club"
 _SITE_BRANDS = r"djsoundtop|4djsonline|sharing-db|whoplaymusic|electronicfresh|groovytunes"
 _URL_SPAM = re.compile(_SITE_BRANDS, re.I)
 SPAM = re.compile(rf"https?:|www\.|[\w-]+\.(?:{_SITE_TLDS})\b|(?:{_SITE_BRANDS})", re.I)
-LIST_SEP = re.compile(r"[;,|]")
+LIST_SEP = re.compile(r"[;|]|,(?![^()]*\))")  # not the comma of "Techno (Peak Time / Driving, Hard)"
 VERSION = re.compile(r"[\(\[]\s*(extended|original|radio|club)?\s*(mix|edit|version|extended)\s*[\)\]]", re.I)
 # strict mode: only Original/Extended are the same arrangement; Radio Edit / Club Mix stay separate tracks
 VERSION_STRICT = re.compile(r"[\(\[]\s*(extended|original)\s*(mix|version)?\s*[\)\]]", re.I)
@@ -163,8 +163,10 @@ def raw_genre(path):
 
 
 def _genre_tag_key(value):
+    """Drum & Bass, Drum and Bass and Drum'n'Bass are one genre; so are Trance (Main Floor) and Trance Main Floor."""
     value = unicodedata.normalize("NFKC", value).casefold()
-    return re.sub(r"[\s/\\\u200b\ufeff\u2010-\u2015-]+", "", value)
+    value = re.sub(r"['’]?\bn\b['’]?|\band\b|\+", "&", value)
+    return re.sub(r"[\s/\\'’().\u200b\ufeff\u2010-\u2015-]+", "", value)
 
 
 _GENRE_TAGS = {_genre_tag_key(genre): genre for genre in FAMILY_OF}
@@ -172,6 +174,8 @@ _GENRE_TAGS.update({_genre_tag_key(spelling): genre for genre, variants in GENRE
                     for spelling in (genre, *variants)})
 _AMBIGUOUS_GENRE_KEYS = {_genre_tag_key(genre) for genre in AMBIGUOUS_GENRE_TAGS}
 _GENRE_FOLDERS = FAMILY_OF.keys() | {genre for genre in ALIAS.values() if genre}
+_FOLDER_KEYS = {_genre_tag_key(name): folder for name, folder in [*ALIAS.items(), *((g, g) for g in _GENRE_FOLDERS)]
+                if folder and folder != OTHER}
 _GENRE_SEPARATOR = re.compile(r" *[/\\\u2012-\u2015] *| *- +| +- *")
 
 
@@ -214,15 +218,16 @@ def _normalize_genre_value(first):
     if first.upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                           *(f"LPT{i}" for i in range(1, 10))}:
         first += "_"
+    g = ALIAS.get(first, first) or None
     if first not in ALIAS and first not in _GENRE_FOLDERS:
         # A genre tag may append a subgenre. Use the longest known category before the suffix.
         candidate = _GENRE_SEPARATOR.sub(" - ", tag).strip()
         while candidate:
-            if (candidate in _GENRE_FOLDERS or ALIAS.get(candidate)) and candidate.count("(") == candidate.count(")"):
-                first = candidate
+            folder = ALIAS.get(candidate) or _FOLDER_KEYS.get(_genre_tag_key(candidate))
+            if folder and candidate.count("(") == candidate.count(")"):
+                g = folder
                 break
             candidate = candidate.rpartition(" - ")[0]
-    g = ALIAS.get(first, first) or None
     return None if g and g.startswith(("_", ".")) else g  # "_quarentena" etc. are the app's own folders
 
 

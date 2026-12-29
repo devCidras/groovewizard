@@ -76,9 +76,10 @@ def test_rules():
     assert normalize_genre("UK GARAGE") == "Uk Garage"
     assert canonical_genre_tag("Hardgroove | Techno/HardGroove") == "Hard Groove"
     assert canonical_genre_tag("Techno (Raw / Deep / Hypnotic)") == "Techno (Raw - Deep - Hypnotic)"
-    assert canonical_genre_tag("TECHNO HOUSE") == "Techno House"
+    for same in ("TECHNO HOUSE", "Techno/House", "Techno-House", "Tech/House", "tech house", "TechHouse", "Tech House | Techno House"):
+        assert canonical_genre_tag(same) == "Tech House" == normalize_genre(same), same
     assert canonical_genre_tag("#deep #industrial #techno") == "Techno"
-    assert canonical_genre_tag("Электронная Музыка Техно-Хаус") == "Techno House"
+    assert canonical_genre_tag("Электронная Музыка Техно-Хаус") == "Tech House"
     assert canonical_genre_tag("Электронная Музыка") is None
     assert normalize_genre("Танцевальная музыка") is None
     assert canonical_genre_tag("Techno-Schranz | Hard Techno-Schranz") == "Schranz"
@@ -92,12 +93,35 @@ def test_rules():
     assert canonical_genre_tag("Deep Tech") == "Minimal - Deep Tech"
     assert canonical_genre_tag("Minimal House") == "Minimal House"
     assert canonical_genre_tag("Melodic House") == "Melodic House & Techno"
+    for genre, folder, spellings in (
+        ("Drum & Bass", "Drum & Bass", "Drum and Bass|Drum n Bass|Drum'n'Bass|Drum 'n' Bass|DRUM + BASS|DnB|D&B|D'n'B"),
+        ("Melodic House & Techno", "Melodic House & Techno", "Melodic House and Techno|Melodic House/Techno|Melodic Techno & House"),
+        ("Nu Disco - Disco", "Nu Disco - Disco", "Nu Disco|Nu-Disco|NuDisco|Nu Disco / Disco|Disco / Nu Disco"),
+        ("Psy-Trance", "Trance", "Psytrance|Psy Trance|Psychedelic Trance"),
+        ("Trance (Main Floor)", "Trance", "Trance Main Floor|Trance (Main Floor) / Progressive Trance"),
+        ("Techno (Peak Time - Driving)", "Techno (Peak Time - Driving)",
+         "Techno (Peak Time / Driving, Hard)|Techno Peak Time / Driving|Peak Time Techno|Techno (Peak Time)"),
+        ("Techno (Raw - Deep - Hypnotic)", "Techno (Raw - Deep - Hypnotic)", "Raw Techno|Deep Techno|Techno (Raw / Deep / Hypnotic) / Broken"),
+        ("Breaks - Breakbeat - UK Bass", "Breaks - Breakbeat - Uk Bass", "Breaks|Breakbeat|Breaks / Breakbeat"),
+        ("Latin House", "House", "Latin-House|LatinHouse"), ("Jackin House", "House", "Jackin' House|Jackin’ House|Jacking House"),
+        ("Hard Techno", "Hard Techno", "Techno (Hard)|HardTechno"), ("Tech House", "Tech House", "Tech House.|House/Techno|Techno & House"),
+        ("Hip-Hop", "Hip-Hop", "Hip Hop|HipHop"), ("UK Garage", "Uk Garage", "UKG|UK-Garage"),
+        ("R&B", "R&B", "RnB|R'n'B|R & B"),
+    ):
+        for spelling in (genre, *spellings.split("|")):
+            assert (canonical_genre_tag(spelling), normalize_genre(spelling)) == (genre, folder), spelling
+    assert normalize_genre("Techhouse / Minimal") == "Tech House" and canonical_genre_tag("Techhouse / Minimal") is None
+    assert normalize_genre("Cool | House)") == "Cool"  # never a | in the name of a folder
+    assert normalize_genre("Hip-Hop / Rap") == "Hip-Hop - Rap" and normalize_genre("Hip-Hop/Rap") == pl.OTHER  # as before
+    for pack, folder in (("Hype Chart Toppers 2026 Organic House", "Organic House"), ("Best New Indie Dance", "Indie Dance"),
+                         ("Best_New_Bass_House", "Bass House"), ("Best Deep Tech 2026", "Minimal - Deep Tech"),
+                         ("Deep Techno 2026", "Techno (Raw - Deep - Hypnotic)"), ("Techno House 2026", None), ("House 2026", None)):
+        assert genre_from_folder("x/track.wav", pack) == folder, pack
     for mixed in ("Electro Techno/House", "Electro | Techno/House", "Electro/Techno/House/Dance",
                   "Electro Techno-House Rock Hard Rock", "Dance - House", "Dance / Electronic", "EDM",
                   "Afro / Latin", "Organic House / Downtempo", "Tech", "Tribal"):
         assert canonical_genre_tag(mixed) is None
         assert normalize_genre(mixed) is None
-    assert normalize_genre("Techno/House") == "Techno House"
     assert strip_sites("Rockin' (Extended Mix) - www.djsoundtop.com") == "Rockin' (Extended Mix)"
     assert strip_sites("djsoundtop.com") == ""
     assert strip_sites("Crazy (Extended Mix) [4DJsonline.com]") == "Crazy (Extended Mix)"
@@ -1476,7 +1500,7 @@ def test_audit_names_config_and_online():
     assert online.folder_for("Lighthouse Family") == (None, None)
     assert online.folder_for("Breakdance") == (None, None)
     assert online.folder_for("Nu-Disco")[0] == "Nu Disco - Disco"
-    assert online.folder_for("Techno House")[0] == "Techno House"
+    assert online.folder_for("Techno House")[0] == "Tech House"
     assert genre_from_folder(r"X:\_entrada\Deep_House_Vol1\a.wav", "Deep_House_Vol1") == "Deep House"
     assert pack_file_name("Dave (Edit Master) - Tune.wav", {"artist": "Dave", "title": "Tune"}) == "Dave - Tune.wav"
 

@@ -31,7 +31,7 @@ from . import bpm as bpm_mod
 from .i18n import t
 from .capas import SiteCovers, repeated
 from .online import Deezer, Discogs, Lookup
-from .regras import FAMILY_OF, FOLDER_NAMES, GENERIC_CYRILLIC_GENRES, NO_GENRE, OTHER
+from .regras import ALIAS, FAMILY_OF, FOLDER_NAMES, GENERIC_CYRILLIC_GENRES, NO_GENRE, OTHER
 from .tags import (SPAM, LIST_SEP, LOSSLESS, canonical_genre_tag, clean_file_name, clean_sites, fix_tags, genre_from_folder, genre_tag_choice,
                    is_ambiguous_genre_tag, is_audio, normalize_genre, pack_file_name, raw_genre, read_info, remove_cover, restore, search_terms,
                    set_cover, snapshot, already_restored, snapshot_matches, track_key, version_label, cover_digest, pictures,
@@ -1177,6 +1177,7 @@ class Organizer:
         g = self.overrides.get(self.override_key(path, info))
         if g == NO_GENRE:  # taken out of a guessed genre on purpose
             return NO_GENRE
+        g = ALIAS.get(g) or g  # found online by an older version, in a folder that is now part of another
         return normalize_genre(info["genre"]) or g or genre_from_folder(path, pack) or NO_GENRE
 
     def step_organize(self):
@@ -1812,8 +1813,9 @@ class Organizer:
         if not self.in_place(p, here):
             return None, None  # not inside a genre folder
         # keep a more specific tag that maps to this folder (e.g. "Afro House" inside House)
-        if normalize_genre(raw) != here or LIST_SEP.search(raw) or SPAM.search(raw):
-            return canonical_genre_tag(here) or here, "genre_tag_fixed"
+        genre = canonical_genre_tag(here) or here
+        if genre != raw and (normalize_genre(raw) != here or LIST_SEP.search(raw) or SPAM.search(raw)):
+            return genre, "genre_tag_fixed"
         return None, None
 
     # ---------- run / preview ----------

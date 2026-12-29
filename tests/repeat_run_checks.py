@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from organizador import pipeline as pl
 from organizador.regras import FAMILY_OF
-from organizador.tags import clean_file_name, genre_from_folder, read_info
+from organizador.tags import clean_file_name, genre_from_folder, raw_genre, read_info
 from large_library_checks import counting
 
 
@@ -26,6 +26,7 @@ def check_repeat_runs(tmp, make):
     readings(tmp / "readings", make)
     possible_duplicate(tmp / "possible duplicate", make)
     foreign_quarantine(tmp / "foreign quarantine", make)
+    merged_genre(tmp / "merged genre", make)
 
 
 def genre_folders(root, make):
@@ -127,3 +128,39 @@ def foreign_quarantine(root, make):
     except ValueError as e:
         assert str(mine) in str(e)
     assert tree(root) == before
+
+
+def merged_genre(root, make):
+    """Techno House was a genre of its own up to 1.11.5: its tracks join Tech House once, and Undo brings them back."""
+    for families in (True, False):
+        lib = root / str(families)
+        base = lib / "House" if families else lib
+        old = base / "Techno House"
+        make(str(old / "Ana - Luz.wav"), 1, "Ana", "Luz", "Techno House")
+        make(str(old / "Rui - Sol.wav"), 2, "Rui", "Sol", "")  # untagged: only the folder tells its genre
+        make(str(base / "Tech House" / "Lia - Mar.wav"), 3, "Lia", "Mar", "Tech House")
+        opts = options(lib, families=families, write_tags=True)
+        before = tree(lib)
+        only_tags = pl.Options(**{**opts.__dict__, "only_new": True, "write_tags_all": True})
+        preview = pl.Organizer(only_tags)
+        preview._fresh = set()
+        assert preview._genre_decision(str(old / "Ana - Luz.wav"), "Techno House")[0] == "Tech House"
+        assert preview._genre_decision(str(old / "Ana - Luz.wav"), "Tech House") == (None, None)  # not again every run
+
+        org = pl.Organizer(opts)
+        report, errors = org.run()
+        assert not errors and report["moved|Tech House"] == 2, (report, errors)
+        assert sorted(os.listdir(base / "Tech House")) == ["Ana - Luz.wav", "Lia - Mar.wav", "Rui - Sol.wav"]
+        assert not old.exists() and {raw_genre(str(p)) for p in (base / "Tech House").iterdir()} == {"Tech House"}
+        again = pl.Organizer(opts)
+        again.preview()
+        assert not again.plan, again.plan
+        pl.undo_last(str(lib))
+        assert tree(lib) == before and raw_genre(str(old / "Ana - Luz.wav")) == "Techno House"
+
+        # a genre found online by an older version
+        found = make(str(lib / "Sem Genero" / "Eva - Cor.wav"), 4, "Eva", "Cor")
+        org = pl.Organizer(opts)
+        info = read_info(found)
+        org.overrides[org.override_key(found, info)] = "Techno House"
+        assert org.plan_genre(found, info) == "Tech House"
