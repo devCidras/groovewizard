@@ -59,7 +59,7 @@ O Radar consulta Mixmag, DJ Mag, Rádio Oxigénio e Digital DJ Tips ao abrires o
 
 1. **Descompacta os packs** que descarregaste (`.zip`, `.rar`, `.7z`, mesmo packs dentro de packs). Para `.rar` e `.7z` é preciso o [7-Zip](https://7-zip.org).
 2. **Arruma por género**: cada faixa vai para a pasta do seu género (ex.: `House/Tech House`). Se a faixa não disser o género, usa o que estiver no nome do remix (ex.: "Schranz Edit") ou o nome do pack (ex.: "Best New Hard Techno" → `Techno/Hard Techno`). Se não houver nada, vai para `Sem Genero`. Se já existir lá outra faixa com o mesmo nome, a nova fica com um número no fim (ex.: `Intro (2).mp3`), para não ficar esquecida na `_entrada`.
-3. **Deteta repetidas** por artista, título e versão. A opção de juntar versões também permite comparar edições como *Radio Edit* e *Club Mix*. [Como comparar as cópias](#se-só-queres-remover-repetidas)
+3. **Deteta repetidas** por artista, título e versão, mesmo com o artista escrito de outra forma ("Chapter & Verse" e "Chapter Verse") se a duração for a mesma. A opção de juntar versões também permite comparar edições como *Radio Edit* e *Club Mix*. [Como comparar as cópias](#se-só-queres-remover-repetidas)
 4. **Procura o género online** das faixas que não o têm (MusicBrainz e, com chave, Discogs ou Last.fm). É uma estimativa, não uma garantia.
 5. **Separa por BPM** as faixas sem género (`BPM 122-128`, `BPM 128-135`, …). Se a faixa não traz o BPM, a app mede-o no áudio.
 6. **Limpa as tags**: grava o género dentro da faixa (o rekordbox / Serato passam a mostrá-lo) e tira nomes de sites como `www.djsoundtop.com` ou `djsoundtop.ru` do título, álbum, comentários e género. Se o género tiver vários valores (ex.: `site; House`), fica o primeiro que for um género a sério.

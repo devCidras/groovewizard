@@ -450,6 +450,34 @@ def audio_range(path):
     return None
 
 
+_COMMON_IN_NAMES = {"+", "dj", "mc", "the", "of", "and", "de", "la", "el", "feat", "ft", "vs", "x", "uk", "us"}
+
+
+def join_spellings(groups):
+    """{track_key: [(path, duration)]} -> the same, with one key for a song whose artists are written in another way
+    ('Chapter & Verse' and 'Chapter Verse', 'Vil' and 'Vil & Cravo', a broken accent). The title must have the same
+    words, the artists one name in common and the recordings the same length: many songs share a title."""
+    joined, seen = {}, defaultdict(list)
+
+    def root(key):
+        while key in joined:
+            key = joined[key]
+        return key
+
+    for key, copies in groups.items():
+        artists, _, title = key.partition(" | ")
+        words = frozenset(title.split())
+        for name in set(artists.split()) - _COMMON_IN_NAMES:
+            for other in seen[words, name]:
+                if root(key) != root(other) and any(a and b and abs(a - b) <= 1 for _, a in copies for _, b in groups[other]):
+                    joined[root(key)] = root(other)
+            seen[words, name].append(key)
+    out = defaultdict(list)
+    for key, copies in groups.items():
+        out[root(key)] += copies
+    return out
+
+
 def compatible_versions(version, duration, other_version, other_duration):
     return (version != other_version or not duration or not other_duration
             or abs(duration - other_duration) <= SAME_VERSION_TOLERANCE)
@@ -1480,7 +1508,7 @@ class Organizer:
 
         out = []
         self.dup_best, self._dup_groups = {}, {}
-        for v in groups.values():
+        for v in join_spellings(groups).values():
             self._check_cancel()
             if len(v) > 1 and any(self._step_scope(p, self.opts.dedupe_all) for p, _ in v):
                 priorities = {p: keep_priority((p, duration)) for p, duration in v}

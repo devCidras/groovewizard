@@ -43,6 +43,7 @@ def check_pack_copies(tmp, make):
     lossless(tmp / "lossless", make)
     remix_names(tmp / "remix names", make)
     numbered_and_sites(tmp / "numbered and sites", make)
+    spellings(tmp / "spellings", make)
 
 
 def after_review(root):
@@ -176,6 +177,35 @@ def numbered_and_sites(root, make):
     assert all(os.path.isfile(p) for p in parts)
     org.run()
     assert read_info(site)["title"] == "Sol (Extended Mix)" and read_info(other)["title"] == "HeyDJ"
+
+
+def spellings(root, make):
+    """The same song with its artists written in another way is a possible duplicate, never removed without a yes."""
+    house = root / "House" / "House"
+    def track(n, seconds, artist, title):
+        return make(str(house / f"{n}.wav"), seconds, artist, title, "House")
+    same = [(track("a1", 4, "Chapter & Verse", "Hands Up"), track("a2", 4, "Chapter Verse", "Hands Up")),
+            (track("b1", 5, "Vil, Cravo", "Links (Original Mix)"), track("b2", 5, "Vil", "Links")),
+            (track("c1", 6, "Benjamin Fröhlich", "Teeth"), track("c2", 6, "Benjamin FrÃ¶hlich", "Teeth")),
+            (track("d1", 7, "Hugel, Kurd Maverick", "PYHU (Put Your Hands Up)"),
+             track("d2", 7, "Kurd Maverick, Hugel", "PYHU (Put Your Hands Up) Put Your Hands Up"))]
+    track("e1", 8, "Ana", "Time"), track("e2", 8, "Rui", "Time")  # nobody in common
+    track("f1", 8, "DJ Ana", "Unity"), track("f2", 8, "DJ Rui", "Unity")  # only 'DJ' in common
+    track("g1", 8, "Ana Sol", "Pressure"), track("g2", 11, "Ana Lua", "Pressure")  # another length
+    track("h1", 9, "Lia", "Mar (Rui Remix)"), track("h2", 9, "Lia, Eva", "Mar (Zé Remix)")  # another remix
+    for off in ({}, {"merge_versions": False}):
+        org = pl.Organizer(options(root, **off))
+        org.preview()
+        found = {frozenset(p) for p in org.dup_best.items()}
+        assert found == {frozenset(p) for p in same}, (off, found)
+    with open(same[0][1], "r+b") as f:  # one sample is different: another encoding of the song, so only a yes removes it
+        f.seek(9000)
+        f.write(b"\x01")
+    report, errors = pl.Organizer(options(root)).run()
+    assert not errors and report["dups_trashed"] == 3 and report["dups_review"] == 1, (report, errors)
+    assert [sum(map(os.path.exists, pair)) for pair in same] == [2, 1, 1, 1]
+    big = pl.join_spellings({f"artist{n} | intro": [(str(n), 60.0)] for n in range(20000)})
+    assert len(big) == 20000
 
 
 def remix_names(root, make):
